@@ -1,0 +1,45 @@
+name: micro
+
+# 아침 초소형주 목록(server/micro_now.json): 토스 봇이 매월 첫 거래일 08:35에 이 목록으로 교체한다.
+# 서울 서버가 평일 08:10·08:24에 실행 버튼을 누른다(GitHub 예약은 늦어서 백업용).
+# KRX가 전 거래일 시세를 08시에 올리므로 받자마자 순위를 계산해 main에 올린다. data 브랜치는 건드리지 않음.
+on:
+  schedule:
+    - cron: "12 23 * * 0-4"   # 한국시간 평일 08:12 (백업)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: micro
+  cancel-in-progress: false
+
+jobs:
+  micro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: data
+          path: store
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt pyarrow
+      - name: 전 거래일 KRX 시세
+        env:
+          KRX_API_KEY: ${{ secrets.KRX_API_KEY }}
+        run: timeout 600 python -u -m backtest.collect krx || echo "::warning::KRX 받기 실패"
+      - name: 초소형주 목록
+        run: python -u -m backtest.micro_now
+      - name: 올리기
+        run: |
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add server/micro_now.json
+          git diff --cached --quiet && { echo "변화 없음"; exit 0; }
+          git commit -qm "초소형 목록 $(TZ=Asia/Seoul date '+%F %H:%M')"
+          for i in 1 2 3 4 5; do git pull -q --rebase origin main && git push -q origin HEAD:main && break; sleep 5; done

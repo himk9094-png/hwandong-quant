@@ -21,7 +21,7 @@ D=/opt/hq
 REPO=himk9094-png/hwandong-quant
 API=https://api.github.com/repos/$REPO
 UA="hq-server"
-declare -A WF=([daily]=daily.yml [coin]=coin.yml [collect]=collect.yml)
+declare -A WF=([daily]=daily.yml [coin]=coin.yml [collect]=collect.yml [micro]=micro.yml)
 [ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"     # token file is root-only
 
 tok() { cat "$D/token" 2>/dev/null; }
@@ -64,7 +64,7 @@ cmd_token() {
 
 cmd_run() {  # hq run daily|coin|collect
   local k=${1:-} w out code i
-  w=${WF[$k]:-}; [ -z "$w" ] && { echo "usage: hq run daily|coin|collect"; return 2; }
+  w=${WF[$k]:-}; [ -z "$w" ] && { echo "usage: hq run daily|coin|collect|micro"; return 2; }
   [ -s "$D/token" ] || { echo "No token. Run: hq token"; return 1; }
   for i in 1 2 3; do
     out=$(gh POST "$API/actions/workflows/$w/dispatches" '{"ref":"main"}' 2>&1); code=${out##*$'\n'}
@@ -214,7 +214,7 @@ case ${1:-status} in
   toss) shift; python3 "$D/toss.py" "$@";;
   _dartbulk) _dartbulk;;
   update) curl -fsSL "https://raw.githubusercontent.com/$REPO/main/server/install.sh?t=$(date +%s)" -o /tmp/hq.sh && bash /tmp/hq.sh;;
-  *) echo "hq status | check | token | run daily|coin|collect | log | darttest | dartbulk | toss ... | update";;
+  *) echo "hq status | check | token | run daily|coin|collect|micro | log | darttest | dartbulk | toss ... | update";;
 esac
 __HQ__
 chmod 755 /usr/local/bin/hq
@@ -272,13 +272,13 @@ WantedBy=timers.target
 __U__
 cat > /etc/systemd/system/hq-tossbuy.service <<'__U__'
 [Unit]
-Description=hwandong-quant: money from sold quant stocks -> buy Super Quality at the open
+Description=hwandong-quant: monthly microcap swap + buys at the open
 Wants=network-online.target
 After=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 /opt/hq/toss.py buy --quiet
-TimeoutStartSec=300
+TimeoutStartSec=1800
 __U__
 cat > /etc/systemd/system/hq-tossbuy.timer <<'__U__'
 [Unit]
@@ -286,6 +286,17 @@ Description=hwandong-quant Toss rotation buy (Mon-Fri 08:35 KST, opening auction
 [Timer]
 OnCalendar=Mon..Fri *-*-* 08:35:00 Asia/Seoul
 AccuracySec=5s
+[Install]
+WantedBy=timers.target
+__U__
+cat > /etc/systemd/system/hq-micro.timer <<'__U__'
+[Unit]
+Description=hwandong-quant morning microcap list (Mon-Fri 08:10 and 08:24 KST, after KRX posts yesterday's prices)
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08:10:00 Asia/Seoul
+OnCalendar=Mon..Fri *-*-* 08:24:00 Asia/Seoul
+AccuracySec=5s
+Unit=hq@micro.service
 [Install]
 WantedBy=timers.target
 __U__
@@ -309,7 +320,7 @@ Persistent=true
 WantedBy=timers.target
 __U__
 systemctl daemon-reload
-systemctl enable --now hq-daily.timer hq-coin.timer hq-dartbulk.timer hq-toss.timer hq-tossbuy.timer >/dev/null
+systemctl enable --now hq-daily.timer hq-coin.timer hq-dartbulk.timer hq-toss.timer hq-tossbuy.timer hq-micro.timer >/dev/null
 
 if [ ! -s "$D/token" ]; then hq token || true; else echo "Keeping saved token (change: hq token)"; fi
 echo
@@ -321,5 +332,7 @@ Done. Commands:
   hq token       paste a new token          hq run daily start daily now (test)
   hq dartbulk    DART bulk financial files -> GitHub (background, ~20 min)
   hq toss key    Toss Open API keys    hq toss check / pick / tp / live / paper
-  hq toss plan   what the 08:35 rotation would buy      hq toss buy --force   run it now
+  hq toss plan   what the 08:35 rotation would buy/sell  hq toss buy --force   run it now
+  hq toss fills  fill price vs open (slippage)          hq toss rebalance     redo the monthly swap at 08:35
+  hq run micro   rebuild the morning microcap list now
 __MSG__
