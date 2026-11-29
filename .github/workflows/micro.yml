@@ -7,6 +7,9 @@ on:
   schedule:
     - cron: "12 23 * * 0-4"   # 한국시간 평일 08:12 (백업)
   workflow_dispatch:
+  push:                       # 목록 만드는 코드가 바뀌면 바로 한 번 돌려 확인
+    branches: [main]
+    paths: ["backtest/micro_now.py", ".github/workflows/micro.yml"]
 
 permissions:
   contents: write
