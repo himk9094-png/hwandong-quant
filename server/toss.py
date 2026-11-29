@@ -497,30 +497,52 @@ def orders(c, status, symbol=None, since=None) -> list | None:
 
 
 def collect(c, hs) -> list:
-    """지난번 이후 팔린 퀀트 종목의 매도 대금(수수료·세금 뺀 돈): 내 종목·교체 매도분은 매수 예산, 봇 종목 익절분은 다음 교체까지 대기."""
+    """지난번 이후 팔린 퀀트 종목의 매도 대금(수수료·세금 뺀 돈): 내 종목·교체 매도분은 매수 예산, 봇 종목 익절분은 다음 교체까지 대기.
+    직접 판 것도 잡는다. 체결 시각(filledAt) 기준이라 출근 전에 미리 걸어 둔 매도 주문도 포함, 부분 체결은 체결된 만큼만."""
     notes = []
     held = {s: int(num(h["quantity"])) for s, h in hs.items()}
     snap, seen = c.get("snap") or {}, set(c.get("seen") or [])
+    cnt = c.get("cnt") or {}                       # 주문번호 → [이미 센 수량, 이미 센 금액]
     t0 = when(c.get("snap_at")) if c.get("snap_at") else None
     since = f"{now_kst().date() - dt.timedelta(days=14):%Y-%m-%d}"
+    keep = {}                                      # 이력 조회 실패 → 다음 실행에 다시 보도록 옛 수량·시각 유지
+    snap_t = c.get("snap_t") or {}
     for sym in sorted(set(c["symbols"]) | set(snap)):
         before, now = int(snap.get(sym, 0)), held.get(sym, 0)
         if t0 is None or now >= before:
             continue
-        os_ = orders(c, "CLOSED", sym, since)
-        if os_ is None:
+        drop = before - now
+        ts = when(snap_t.get(sym)) or t0
+        closed, opn = orders(c, "CLOSED", sym, since), orders(c, "OPEN", sym, since)
+        if closed is None or opn is None:
+            keep[sym] = before
+            snap_t.setdefault(sym, c.get("snap_at"))
             notes.append(f"{sym}: sold but order history failed -> will retry next run")
             continue
-        got = 0.0
-        for o in os_:
+        got, got_q = 0.0, 0
+        fills = []
+        for o in closed + opn:
             e = o.get("execution") or {}
-            t = when(o.get("orderedAt"))
-            if o.get("side") != "SELL" or o["orderId"] in seen or num(e.get("filledQuantity")) <= 0 or (t and t < t0):
+            fq = int(num(e.get("filledQuantity")))
+            if o.get("side") != "SELL" or fq <= 0 or o["orderId"] in seen:
                 continue
-            seen.add(o["orderId"])
-            got += num(e.get("filledAmount")) - num(e.get("commission")) - num(e.get("tax"))
+            ft = when(e.get("filledAt") or o.get("orderedAt"))
+            if o["orderId"] not in cnt and ft and ft < ts:
+                continue                           # 지난 스냅샷 전에 다 체결된 주문 = 이미 반영됨
+            fills.append((ft or ts, o["orderId"], fq, num(e.get("filledAmount")) - num(e.get("commission")) - num(e.get("tax"))))
+        snap_t.pop(sym, None)
+        for ft, oid, fq, net in sorted(fills, reverse=True):     # 최근 체결부터, 줄어든 수량만큼만
+            pq, pn = cnt.get(oid, [0, 0.0])
+            dq, dn = fq - pq, net - pn
+            take = min(dq, drop - got_q)
+            if dq <= 0 or take <= 0:
+                continue
+            part = dn * take / dq
+            got += part
+            got_q += take
+            cnt[oid] = [pq + take, pn + part]
         if got <= 0:
-            notes.append(f"{sym}: {before - now} shares gone but no sell fill found -> nothing added")
+            notes.append(f"{sym}: {drop} shares gone but no sell fill found -> nothing added")
         elif sym in c["sq"] and sym not in c["exit"] and not c.get("refill"):
             c["sold"][sym] = f"{now_kst():%Y-%m-%d}"
             c["wait"] = round(num(c.get("wait")) + got)
@@ -528,14 +550,17 @@ def collect(c, hs) -> list:
         else:
             c["budget"] = round(num(c["budget"]) + got)
             why = "swapped out" if sym in c["exit"] else "sold"
-            notes.append(f"SOLD {sym} ({why}) -> +{got:,.0f} KRW to buy budget (now {c['budget']:,.0f})")
+            notes.append(f"SOLD {sym} ({why}, {got_q} sh) -> +{got:,.0f} KRW to buy budget (now {c['budget']:,.0f})")
         if now == 0:
             c["symbols"] = [s for s in c["symbols"] if s != sym]
             c["sq"] = [s for s in c["sq"] if s != sym]
             c["exit"] = [s for s in c["exit"] if s != sym]
     c["snap"] = {s: held[s] for s in c["symbols"] if held.get(s, 0) > 0}
+    c["snap"].update(keep)
+    c["snap_t"] = {k: v for k, v in snap_t.items() if k in keep}
     c["snap_at"] = now_kst().isoformat(timespec="seconds")
     c["seen"] = sorted(seen)[-500:]
+    c["cnt"] = dict(list(cnt.items())[-500:])
     return notes
 
 
