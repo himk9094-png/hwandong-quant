@@ -226,7 +226,7 @@ python3 - "$toss_tmp" <<'__PY_CHECK__'
 import ast, pathlib, sys
 tree = ast.parse(pathlib.Path(sys.argv[1]).read_bytes())
 names = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
-if not {"cmd_aplan", "cmd_buy", "queue_open_exits", "main"}.issubset(names) or not isinstance(tree.body[-1], ast.If):
+if not {"cmd_aplan", "cmd_buy", "sync_contributions", "queue_open_exits", "main"}.issubset(names) or not isinstance(tree.body[-1], ast.If):
     sys.exit("Downloaded toss.py is incomplete or out of date. Retry the update.")
 __PY_CHECK__
 chmod 700 "$toss_tmp"
