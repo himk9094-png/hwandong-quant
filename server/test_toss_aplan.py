@@ -50,6 +50,9 @@ class APlanTest(unittest.TestCase):
         return self.stack.enter_context(patch.object(toss, name, **kwargs))
 
     def broker(self, method, path, *, params=None, acct=None, body=None):
+        if method == "GET" and path == "/api/v1/stocks":
+            return 200, {"result": [{"symbol": s, "status": "ACTIVE", "koreanMarketDetail": {"krxTradingSuspended": False}}
+                                    for s in params["symbols"].split(",")]}
         if method == "GET" and path == "/api/v1/orders":
             rows = self.closed if params["status"] == "CLOSED" else self.open
             if params.get("symbol"):
@@ -156,7 +159,7 @@ class APlanTest(unittest.TestCase):
     def test_unreleased_bot_proceeds_and_red_flags_stay_out_of_new_buys(self):
         self.enroll()
         self.c.update(budget=200000, wait=195000)
-        self.cash = 200000
+        self.cash = 195000
         toss.cmd_buy()
         self.assertEqual(self.sent, [])
         self.c["wait"] = 0
@@ -203,10 +206,10 @@ class APlanTest(unittest.TestCase):
             toss.cmd_buy(intraday=True)
         self.assertEqual(self.sent, [])
 
-    def test_full_twenty_stock_portfolio_tops_up_an_underweight_position(self):
-        stocks = [f"M{i:02}" for i in range(20)]
+    def test_full_ten_stock_portfolio_tops_up_an_underweight_position(self):
+        stocks = [f"M{i:02}" for i in range(10)]
         weak = stocks[-1]
-        self.c.update(aplan={}, n=20, targets=stocks, sq=stocks.copy(), budget=440000)
+        self.c.update(aplan={}, n=10, targets=stocks, sq=stocks.copy(), budget=440000)
         self.cash = 1000000
         self.holdings.return_value = [
             {"symbol": s, "quantity": 60 if s == weak else 500, "lastPrice": 1000, "averagePurchasePrice": 1000}
@@ -214,7 +217,7 @@ class APlanTest(unittest.TestCase):
         ]
         with redirect_stdout(io.StringIO()) as out:
             toss.cmd_buy(show=True)
-        self.assertIn("slot 500,000 | bot stocks 20/20 | free slots 0", out.getvalue())
+        self.assertIn("slot 500,000 | bot stocks 10/10 | free slots 0", out.getvalue())
         self.assertIn(f"would BUY {weak}", out.getvalue())
         self.assertIn("[top-up]", out.getvalue())
         self.assertEqual(self.sent, [])
@@ -274,3 +277,120 @@ class APlanTest(unittest.TestCase):
         self.assertEqual(self.c["wait"], 9940)
         self.assertEqual(self.c["budget"], 0)
         self.assertEqual(self.c["snap"], {"MICRO": 25})
+
+    def test_close_threshold_ignores_intraday_spike_then_sells_at_next_open(self):
+        self.c.update(sq=["MICRO"], symbols=["MICRO"], aplan={}, targets=["MICRO"])
+        self.holdings.return_value = [{"symbol": "MICRO", "quantity": 8, "lastPrice": 1550,
+                                       "averagePurchasePrice": 1000}]
+        self.stub("open_conds", return_value=[])
+        candle = self.stub("day_price", return_value=1199)
+        toss.cmd_buy()
+        self.assertEqual(self.sent, [])
+        candle.return_value = 1200
+        toss.cmd_buy()
+        self.assertEqual(len(self.sent), 1)
+        order = self.sent[0]
+        self.assertEqual((order["side"], order["quantity"], order["orderType"], order["timeInForce"]),
+                         ("SELL", "8", "MARKET", "OPG"))
+        self.assertEqual(self.c["psell"]["new-buy"]["reason"], "take-profit")
+        self.clock.return_value = NOW.replace(day=4)
+        finished = {"status": "FILLED", "execution": {"filledAt": NOW.isoformat(), "filledQuantity": 8,
+                                                      "filledAmount": 9200, "commission": 1, "tax": 9}}
+        self.stub("call", return_value=(200, {"result": finished}))
+        toss.settle_sells(self.c)
+        self.assertEqual((self.c["budget"], self.c["wait"]), (0, 9190))
+        toss.settle_sells(self.c)
+        self.assertEqual(self.c["wait"], 9190)
+        self.assertEqual(self.c["sold"]["MICRO"], "2027-02-03")
+        self.assertEqual(self.c["sq"], [])
+        self.clock.return_value = NOW.replace(month=3, day=2)
+        toss.rebalance(self.c, {}, "2027-02-26", [], (["MICRO"], {}, "2027-02-26", set()))
+        self.assertEqual((self.c["budget"], self.c["wait"]), (9190, 0))
+
+    def test_red_blocks_buy_and_exit_survives_suspension(self):
+        self.c.update(sq=["MICRO"], aplan={}, targets=["MICRO"], budget=100000)
+        self.holdings.return_value = [{"symbol": "MICRO", "quantity": 12, "averagePurchasePrice": 1000, "lastPrice": 500}]
+        self.stub("micro_list", return_value=(["MICRO"], {}, "2027-02-02", {"MICRO"}))
+        self.stub("open_conds", return_value=[])
+        trading = self.stub("frozen_stocks", return_value={"MICRO"})
+        toss.cmd_buy()
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.c["close_exits"], {"MICRO": "red"})
+        trading.return_value = set()
+        toss.cmd_buy()
+        self.assertEqual([(o["side"], o["quantity"]) for o in self.sent], [("SELL", "12")])
+
+    def test_monthly_equal_weight_trims_overweight_and_excludes_frozen_and_manual_capital(self):
+        targets = [f"S{i}" for i in range(10)]
+        self.c.update(sq=["S0", "HALTED"], symbols=["S0", "HALTED", "LEGACY"], n=10, reb=None, aplan={},
+                      budget=300000, wait=0)
+        hs = {s: {"symbol": s, "quantity": q, "lastPrice": 1000, "averagePurchasePrice": 1000}
+              for s, q in [("S0", 200), ("HALTED", 900), ("LEGACY", 1900)]}
+        toss.rebalance(self.c, hs, "2027-02-02", [], (targets, {}, "2027-02-02", set()), {"HALTED"})
+        self.assertEqual(self.c["trim"], {"S0": 150})
+        self.stub("open_conds", return_value=[])
+        toss.send_exits(self.c, hs, "test", True, [], {"HALTED"})
+        self.assertEqual([(o["symbol"], o["quantity"]) for o in self.sent], [("S0", "150")])
+        self.assertEqual(self.c["psell"]["new-buy"]["reason"], "trim")
+
+    def test_migration_keeps_funded_positions_and_first_ten_including_yellow(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        # cfg is normally stubbed in this fixture. Run the actual loader against an old ledger.
+        self.stack.close()
+        with tempfile.TemporaryDirectory() as home, patch.object(toss, "D", home), patch.object(toss, "CFG", home + "/cfg"):
+            symbols = ["YELLOW"] + [f"S{i}" for i in range(19)]
+            legacy = {"plan_v": 2, "mode": "live", "n": 20, "list": "S/0/2", "refill": True,
+                      "targets": symbols, "reb": "2026-12", "reb_sig": "2026-11-30", "wait": 90000, "budget": 60000,
+                      "pending": {"original": {"sym": "YELLOW", "reserved": 3000}}}
+            Path(toss.CFG).write_text(json.dumps(legacy))
+            c = toss.cfg()
+            self.assertEqual((c["n"], c["list"], c["tp"], c["refill"]), (10, "S/0/2", .2, False))
+            self.assertEqual(c["targets"], symbols[:10])
+            self.assertEqual((c["pending"], c["wait"], c["budget"]), (legacy["pending"], 90000, 60000))
+            self.assertEqual(toss.cfg(), c)
+
+    def test_old_bot_trigger_removed_manual_orders_survive(self):
+        self.c.update(aplan={}, sq=["MICRO"], symbols=["MICRO", "LEGACY"])
+        self.stub("open_conds", return_value=[
+            {"symbol": s, "type": "SINGLE", "first": {"orderSide": "SELL"}, "clientOrderId": client,
+             "conditionalOrderId": oid}
+            for s, client, oid in [("MICRO", "hqtpold", "old"), ("MICRO", "manual", "own"), ("LEGACY", "hqtpA", "a")]
+        ])
+        writes = []
+        def broker(method, path, **kw):
+            if method == "DELETE":
+                writes.append(path)
+                return 204, {}
+            return self.broker(method, path, **kw)
+        self.call.side_effect = broker
+        toss.cmd_tp()
+        self.assertEqual(writes, ["/api/v1/conditional-orders/old"])
+        self.assertEqual(self.sent, [])
+
+    def test_evening_latches_completed_close_and_morning_keeps_exit_through_price_drop(self):
+        self.clock.return_value = NOW.replace(hour=20, minute=15)
+        self.c.update(aplan={}, sq=["MICRO"], symbols=["MICRO"])
+        self.holdings.return_value = [{"symbol": "MICRO", "quantity": 8, "lastPrice": 800, "averagePurchasePrice": 1000}]
+        self.stub("open_conds", return_value=[])
+        candle = self.stub("day_price", return_value=1200)
+        toss.cmd_tp()
+        candle.assert_called_once_with("MICRO", "2027-02-03", "closePrice")
+        self.assertEqual(self.c["close_exits"], {"MICRO": "take-profit"})
+        self.assertEqual(self.sent, [])
+        candle.return_value = 800
+        self.clock.return_value = NOW.replace(day=4)
+        self.stub("calendar", return_value=(True, "2027-02-03"))
+        toss.cmd_buy()
+        self.assertEqual((self.sent[0]["side"], self.sent[0]["timeInForce"]), ("SELL", "OPG"))
+
+    def test_top_ten_yellow_included_red_rejected_and_no_eleventh_replacement(self):
+        targets = ["YELLOW", "RED"] + [f"S{i}" for i in range(12)]
+        self.c.update(aplan={}, reb=None, n=10, budget=1000000)
+        self.cash = 1000000
+        self.stub("micro_list", return_value=(targets, {}, "2027-02-02", {"RED"}))
+        toss.cmd_buy()
+        self.assertEqual(self.c["targets"], targets[:10])
+        self.assertEqual([o["symbol"] for o in self.sent], [s for s in targets[:10] if s != "RED"])
+        self.assertTrue(all(int(o["quantity"]) * int(o["price"]) <= 100000 for o in self.sent))
