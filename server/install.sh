@@ -226,7 +226,7 @@ python3 - "$toss_tmp" <<'__PY_CHECK__'
 import ast, pathlib, sys
 tree = ast.parse(pathlib.Path(sys.argv[1]).read_bytes())
 names = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
-if not {"cmd_aplan", "cmd_buy", "main"}.issubset(names) or not isinstance(tree.body[-1], ast.If):
+if not {"cmd_aplan", "cmd_buy", "queue_open_exits", "main"}.issubset(names) or not isinstance(tree.body[-1], ast.If):
     sys.exit("Downloaded toss.py is incomplete or out of date. Retry the update.")
 __PY_CHECK__
 chmod 700 "$toss_tmp"
@@ -266,7 +266,7 @@ WantedBy=timers.target
 __U__
 cat > /etc/systemd/system/hq-toss.service <<'__U__'
 [Unit]
-Description=hwandong-quant: Toss +20% take-profit conditional orders sync
+Description=hwandong-quant: Toss fill reconciliation and closing-price take-profit signals
 Wants=network-online.target
 After=network-online.target
 [Service]
@@ -276,10 +276,11 @@ TimeoutStartSec=300
 __U__
 cat > /etc/systemd/system/hq-toss.timer <<'__U__'
 [Unit]
-Description=hwandong-quant Toss take-profit sync (Mon-Fri 08:20 and 15:45 KST)
+Description=hwandong-quant Toss take-profit sync (Mon-Fri 08:20, 15:45 and 20:15 KST)
 [Timer]
 OnCalendar=Mon..Fri *-*-* 08:20:00 Asia/Seoul
 OnCalendar=Mon..Fri *-*-* 15:45:00 Asia/Seoul
+OnCalendar=Mon..Fri *-*-* 20:15:00 Asia/Seoul
 [Install]
 WantedBy=timers.target
 __U__
@@ -291,7 +292,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/hq toss buy --quiet
-TimeoutStartSec=1800
+TimeoutStartSec=10800
 __U__
 cat > /etc/systemd/system/hq-tossbuy.timer <<'__U__'
 [Unit]
@@ -347,7 +348,7 @@ Done. Commands:
   hq toss key    Toss Open API keys    hq toss check / pick / tp / live / paper
   hq toss aplan  track manual A-plan exits and recover unspent historic take-profit fills
   hq toss today  catch up during the regular session after reviewing today's live DAY limits
-  hq toss plan   what the 08:35 rotation would buy/sell  hq toss buy --force   run it now
-  hq toss fills  fill price vs open (slippage)          hq toss rebalance     redo the monthly swap at 08:35
+  hq toss plan   what the 08:35 rotation would buy/sell  hq toss buy     run during the opening auction
+  hq toss fills  fill price vs open (slippage)          hq toss rebalance     recheck current monthly holdings
   hq run micro   rebuild the morning microcap list now
 __MSG__

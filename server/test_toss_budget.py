@@ -22,13 +22,14 @@ class TossBudgetTest(unittest.TestCase):
 
     def run_plan(self, cash, *, preview=True):
         self.config.update(n=2, targets=["TEST"], reb=toss.now_kst().strftime("%Y-%m"))
-        self.stub("calendar", return_value=(True, None))
+        self.stub("calendar", return_value=(True, "2026-11-30"))
         self.stub("holdings", return_value=[])
         self.stub("orders", return_value=[])
         self.stub("micro_list", return_value=(["TEST"], {}, "2026-11-30", set()))
         self.stub("notify")
         self.stub("log", side_effect=print)
-        responses = {"/api/v1/buying-power": {"currency": "KRW", "cashBuyingPower": cash},
+        responses = {"/api/v1/stocks": [{"symbol": "TEST", "status": "ACTIVE", "koreanMarketDetail": {"krxTradingSuspended": False}}],
+                     "/api/v1/buying-power": {"currency": "KRW", "cashBuyingPower": cash},
                      "/api/v1/prices": [{"symbol": "TEST", "lastPrice": "1000"}]}
 
         def read_only(method, path, **kwargs):
