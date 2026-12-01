@@ -34,6 +34,8 @@ After "hq toss aplan", the original A positions are sold manually. Their net tak
 proceeds fund the next opening-auction buy from the monthly microcap list. An A-plan sale is
 reconciled when its order closes, including the executed part of a canceled order.
 Live buys are capped by both the verified sale budget and available KRW cash after reserves.
+Buy vacant slots first, then use the remaining sale budget to top up smaller bot positions
+in the monthly list. Each buy is capped by its gap to the portfolio value divided by 20.
 Bot swap-out sales fund the next buy. Bot take-profit proceeds wait for the next monthly swap.
 
 Terminal messages are English because the Lightsail browser terminal shows Korean as boxes.
@@ -760,10 +762,17 @@ def collect(c, hs) -> list:
     since = f"{now_kst().date() - dt.timedelta(days=14):%Y-%m-%d}"
     keep = {}                                      # 이력 조회 실패 → 다음 실행에 다시 보도록 옛 수량·시각 유지
     snap_t = c.get("snap_t") or {}
+    pending_topups = {p["sym"] for p in c["pending"].values() if p.get("topup")}
     for sym in sorted(set(c["symbols"]) | set(snap)):
         if "aplan" in c and sym not in c["sq"] and sym not in c["exit"]:
             continue  # A-plan fills are reconciled by order ID, independent of holdings snapshots.
         before, now = int(snap.get(sym, 0)), held.get(sym, 0)
+        if sym in pending_topups:
+            # Keep the pre-buy share count until settlement adds the final fill quantity.
+            if before:
+                keep[sym] = before
+                snap_t.setdefault(sym, c.get("snap_at"))
+            continue
         if t0 is None or now >= before:
             continue
         drop = before - now
@@ -857,6 +866,10 @@ def settle_buys(c) -> list:
         spent = num(e.get("filledAmount")) + num(e.get("commission"))
         c["budget"] = round(num(c["budget"]) + p["reserved"] - spent)
         if q > 0:
+            if p.get("topup"):
+                # A same-day sale can otherwise be hidden by the increase from this buy.
+                sym = p["sym"]
+                c["snap"][sym] = c["snap"].get(sym, 0) + q
             if p["sym"] not in c["sq"]:
                 c["sq"].append(p["sym"])
             if "aplan" in c and p["sym"] in A_CODES:
@@ -950,16 +963,30 @@ def plan(c, hs, budget, cash, lst, names, red=(), price_day=None):
     pend = {p["sym"] for p in c["pending"].values()}
     open_orders = orders(c, "OPEN")
     open_buys = {o["symbol"] for o in (open_orders or []) if o.get("side") == "BUY"}
+    open_sells = {o["symbol"] for o in (open_orders or []) if o.get("side") == "SELL"}
     since = c.get("reb_date") or "0000"
-    cands = [s for s in tg if s not in hs and s not in pend and s not in open_buys and s not in c["exit"] and s not in red
-             and c["sold"].get(s, "") < since]
+    eligible = [s for s in tg if s not in pend and s not in open_buys and s not in open_sells
+                and s not in c["exit"] and s not in red and c["sold"].get(s, "") < since]
+    cands = [s for s in eligible if s not in hs]
     paper_cash = c["mode"] == "paper" and "aplan" not in c
     available = cash if paper_cash else max(0, min(budget, cash - num(c.get("wait"))))
     cash_in_group = cash if paper_cash else budget + num(c.get("wait"))
     group = sum(num(hs[s]["lastPrice"]) * num(hs[s]["quantity"]) for s in c["symbols"] if s in hs) + cash_in_group
     slot = group / max(1, int(c["n"]))
-    nbot = len([s for s in c["sq"] if s in hs and s not in c["exit"]])
-    free = int(c["n"]) - nbot - len(pend)
+    held_bot = {s for s in c["sq"] if s in hs and s not in c["exit"]}
+    free = int(c["n"]) - len(held_bot | pend)
+    positions = c.get("aplan", {}).get("positions", {})
+    topup_sent = c.get("topup_sent") or {}
+    bought_today = topup_sent.get("symbols", []) if topup_sent.get("date") == now_kst().date().isoformat() else []
+    topups = {}
+    if "aplan" in c:
+        for s in eligible:
+            if s not in held_bot or s in bought_today or positions.get(s, {}).get("left", 0):
+                continue
+            qty, mark = num(hs[s]["quantity"]), num(hs[s]["lastPrice"])
+            if qty > 0 and mark > 0 and slot - qty * mark >= MIN_ORDER:
+                topups[s] = qty * mark
+        cands += sorted(topups, key=topups.__getitem__)
     spend = available
     px = {}
     if cands:
@@ -968,8 +995,10 @@ def plan(c, hs, budget, cash, lst, names, red=(), price_day=None):
             px = {x["symbol"]: num(x.get("lastPrice")) for x in j.get("result") or []}
     buys = []
     for s in cands:
-        if free <= 0 or spend < max(MIN_ORDER, slot * 0.5):
+        if spend < MIN_ORDER:
             break
+        if s not in topups and (free <= 0 or spend < slot * 0.5):
+            continue
         if px.get(s, 0) <= 0:
             continue
         reference = px[s]
@@ -979,17 +1008,24 @@ def plan(c, hs, budget, cash, lst, names, red=(), price_day=None):
                 continue
             reference = min(reference, close)
         lim = up_tick(reference * (1 + float(c["buy_up"])))
-        q = int(min(slot, spend) // lim)
-        if q < 1:
+        gap = slot
+        if s in topups:
+            avg = num(hs[s].get("averagePurchasePrice"))
+            if avg <= 0 or max(px[s], lim) >= up_tick(avg * (1 + float(c["tp"]))):
+                continue  # Keep the buy limit below the active take-profit level.
+            gap -= max(topups[s], num(hs[s]["quantity"]) * px[s])
+        q = int(min(gap, spend) // lim)
+        if q < 1 or (s in topups and q * lim < MIN_ORDER):
             continue
         buys.append((s, names.get(s, s), q, lim, q * lim))
         spend -= q * lim
-        free -= 1
+        if s not in topups:
+            free -= 1
     basis = "PAPER, available KRW cash" if paper_cash else f"{c['mode'].upper()}, sale proceeds"
     head = (f"Microcap list {c['list']} (month {c.get('reb') or '-'}, signal {c.get('reb_sig') or '-'}) | "
             f"cash {cash:,.0f} | sale budget {budget:,.0f} | waiting TP money {num(c.get('wait')):,.0f} | "
             f"available to buy {available:,.0f} ({basis}) | quant group {group:,.0f} | slot {slot:,.0f} | "
-            f"bot stocks {nbot}/{c['n']} | free slots {int(c['n']) - nbot - len(pend)} | to sell {', '.join(c['exit']) or '-'} | "
+            f"bot stocks {len(held_bot)}/{c['n']} | free slots {int(c['n']) - len(held_bot | pend)} | to sell {', '.join(c['exit']) or '-'} | "
             f"autobuy {'ON' if c.get('buy', True) else 'OFF'}")
     if open_orders is None:
         return [], head + " | open orders unavailable; retry before buying", [], names
@@ -1094,9 +1130,10 @@ def cmd_buy(quiet=False, force=False, show=False, intraday=False):
             print(note)
         print(f"latest list signal {sig}; this month's top {c['n']}:",
               ", ".join(f"{s} {names.get(s, s)}" for s in (c.get("targets") or lst[:int(c['n'])])))
-        print("next to buy when money comes in (about one slot each):", ", ".join(f"{s} {names.get(s, s)}" for s in cands) or "(none)")
+        print("next to buy (new slots, then top-ups):", ", ".join(f"{s} {names.get(s, s)}" for s in cands) or "(none)")
         for s, n, q, lim, amt in buys:
-            print(f"  would BUY {s} {n} {q} sh, limit {lim:,} (opening auction) = {amt:,.0f} KRW")
+            topup = " [top-up]" if s in hs else ""
+            print(f"  would BUY {s} {n} {q} sh, limit {lim:,} (opening auction) = {amt:,.0f} KRW{topup}")
         if not buys:
             if not ok:
                 print("  no buy until the fresh monthly signal is available")
@@ -1112,7 +1149,8 @@ def cmd_buy(quiet=False, force=False, show=False, intraday=False):
             return
         total = sum(b[4] for b in buys)
         for s, n, q, lim, amt in buys:
-            print(f"  DAY BUY {s} {n} {q} sh x limit {lim:,} = {amt:,.0f} KRW")
+            topup = " [top-up]" if s in hs else ""
+            print(f"  DAY BUY {s} {n} {q} sh x limit {lim:,} = {amt:,.0f} KRW{topup}")
         print(f"Maximum order amount {total:,} KRW. Type BUY to send these live DAY limit orders.")
         if input("> ").strip() != "BUY":
             print("No DAY orders submitted.")
@@ -1122,23 +1160,29 @@ def cmd_buy(quiet=False, force=False, show=False, intraday=False):
             print("The regular session has changed. No DAY orders submitted.")
             return
         open_now = orders(c, "OPEN")
-        held_now = {h["symbol"] for h in holdings(c)}
+        held_now = {h["symbol"]: h for h in holdings(c)}
         cash_now = krw_cash(acct)
         if open_now is None or cash_now is None or total > min(budget, cash_now - num(c["wait"])):
             print("Available cash or order status changed. Run hq toss today for a new plan.")
             return
-        busy = held_now | {o["symbol"] for o in open_now if o.get("side") == "BUY"}
-        if any(s in busy for s, *_ in buys):
+        active = {o["symbol"] for o in open_now if o.get("side") in {"BUY", "SELL"}}
+        if any(s in active or (s in hs) != (s in held_now) or
+               any(num(hs.get(s, {}).get(key)) != num(held_now.get(s, {}).get(key))
+                   for key in ("quantity", "averagePurchasePrice")) for s, *_ in buys):
             print("Holdings or pending orders changed. Run hq toss today for a new plan.")
             return
     timing = "DAY" if intraday else "OPG"
     tag = BTAG + "d" if intraday else BTAG
+    trade_day = now_kst().date()
     for s, n, q, lim, amt in buys:
-        label = f"BUY {s} {n} {q} sh, limit {lim:,} ({timing}) = {amt:,.0f} KRW"
+        topup = s in hs
+        label = f"BUY {s} {n} {q} sh, limit {lim:,} ({timing}) = {amt:,.0f} KRW" + (" [top-up]" if topup else "")
         if not live:
             notes.append("would " + label)
             continue
-        body = {"clientOrderId": f"{tag}{s}{now_kst():%y%m%d}"[:36], "symbol": s, "side": "BUY",
+        # The same symbol can have an initial buy and a top-up on the same day.
+        order_tag = BTAG + "t" if topup else tag
+        body = {"clientOrderId": f"{order_tag}{s}{trade_day:%y%m%d}"[:36], "symbol": s, "side": "BUY",
                 "orderType": "LIMIT", "timeInForce": timing, "quantity": str(q), "price": str(lim)}
         code, j = call("POST", "/api/v1/orders", body=body, acct=acct)
         oid = (j.get("result") or {}).get("orderId") if code in (200, 201) else None
@@ -1146,6 +1190,11 @@ def cmd_buy(quiet=False, force=False, show=False, intraday=False):
             notes.append(f"FAILED {label}: HTTP {code} {json.dumps(j)[:200]}")
             continue
         c["pending"][oid] = {"sym": s, "name": n, "reserved": amt, "at": now_kst().isoformat(timespec="seconds")}
+        if topup:
+            c["pending"][oid]["topup"] = True
+            if c.get("topup_sent", {}).get("date") != trade_day.isoformat():
+                c["topup_sent"] = {"date": trade_day.isoformat(), "symbols": []}
+            c["topup_sent"]["symbols"].append(s)
         c["budget"] = round(num(c["budget"]) - amt)
         if s not in c["symbols"]:
             c["symbols"] = sorted(set(c["symbols"]) | {s})   # 체결되면 15:45에 +20% 익절 주문이 붙음
