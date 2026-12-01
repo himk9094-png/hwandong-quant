@@ -15,6 +15,8 @@ only creates / fixes / cancels those orders once a day. Other stocks are never t
   hq toss live     really send orders     hq toss paper   print only (default)
   hq toss buy      morning rotation (Mon-Fri 08:35 by timer, opening auction orders)
   hq toss plan     show budget, slot size, this month's microcap list, stocks to sell
+  hq toss aplan    track the original manual A-plan holdings and recover unspent take-profit fills
+  hq toss today    preview a missed opening buy during today's KR session and confirm DAY limits
   hq toss rebalance  do the monthly swap again at the next 08:35 run
   hq toss fills    fill prices vs the day's open (real slippage)
   hq toss autobuy on|off   turn the morning rotation on/off (default on)
@@ -28,16 +30,17 @@ previous day's close (a one-day-older signal cost ~4%p/yr in the backtest, so th
 Your own stocks (anything this bot did not buy) only ever get the +20% take-profit order:
 they are NEVER sold by the monthly swap. The swap only sells stocks this bot bought (the "sq" list)
 that dropped out of the new top 20 (or got a red delisting/halt flag), at the opening auction.
-Paper mode models purchases using available KRW cash, including deposited cash.
-Live rotation rules: only money from selling REGISTERED quant stocks is used (US ETFs, other
-stocks and your other cash are never touched). Money from your own stocks' take-profit buys the
-month's microcap stocks you don't hold (up to 20, equal size) the next morning. Money from a bot
-stock's swap-out sale is used the next morning. Money from a bot stock's take-profit waits (refill=false).
+After "hq toss aplan", the original A positions are sold manually. Their net take-profit
+proceeds fund the next opening-auction buy from the monthly microcap list. An A-plan sale is
+reconciled when its order closes, including the executed part of a canceled order.
+Live buys are capped by both the verified sale budget and available KRW cash after reserves.
+Bot swap-out sales fund the next buy. Bot take-profit proceeds wait for the next monthly swap.
 
 Terminal messages are English because the Lightsail browser terminal shows Korean as boxes.
 """
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import getpass
 import json
@@ -45,6 +48,7 @@ import math
 import os
 import socket
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -92,8 +96,17 @@ def cfg() -> dict:
 
 def save(c: dict):
     os.makedirs(D, exist_ok=True)
-    json.dump(c, open(CFG, "w"), indent=2)
-    os.chmod(CFG, 0o600)
+    name = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=D, delete=False) as f:
+            name = f.name
+            json.dump(c, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(name, CFG)
+    finally:
+        if name and os.path.exists(name):
+            os.unlink(name)
 
 
 def log(msg: str):
@@ -348,11 +361,16 @@ def cmd_tp(quiet=False):
             sells.setdefault(o["symbol"], []).append(o)
     exp = (dt.date.today() + dt.timedelta(days=int(c["expire_days"]))).isoformat()
     done, notes = [], []
-    if live and c.get("buy", True):            # 오늘 체결된 매수 정산 + 팔린 퀀트 종목 대금을 매수 예산에 반영
+    if live and c.get("buy", True):
         notes += settle_buys(c) + settle_sells(c) + collect(c, hs)
+        if "aplan" in c:
+            notes += sync_aplan(c)
         save(c)
     ours = {sym for sym, os_ in sells.items() if any(str(o.get("clientOrderId") or "").startswith(TAG) for o in os_)}
-    for sym in sorted(set(c["symbols"]) | ours):
+    managed = set(c["symbols"]) | ours
+    if "aplan" in c:
+        managed = set(c["sq"]) | {p["sym"] for p in c["pending"].values()}
+    for sym in sorted(managed):
         h = hs.get(sym)
         mine = [o for o in sells.get(sym, []) if str(o.get("clientOrderId") or "").startswith(TAG)]
         other = [o for o in sells.get(sym, []) if o not in mine]
@@ -408,7 +426,10 @@ OPEN_ST = ("PENDING", "PENDING_CANCEL", "PENDING_REPLACE", "PARTIAL_FILLED")
 
 def all_kr(c, hs):
     """'국내 전부 관리'면 지금 가진 국내 종목을 모두 퀀트 종목으로 (holdings()는 국내만 돌려줌)."""
-    if c.get("all_kr"):
+    if "aplan" in c:
+        pending = {p["sym"] for p in c["pending"].values()}
+        c["symbols"] = sorted((A_CODES & hs.keys()) | set(c["sq"]) | pending)
+    elif c.get("all_kr"):
         c["symbols"] = sorted(set(c["symbols"]) | set(hs))
 
 
@@ -423,6 +444,19 @@ def num(x) -> float:
         return 0.0
 
 
+def krw_cash(acct):
+    code, j = call("GET", "/api/v1/buying-power", params={"currency": "KRW"}, acct=acct)
+    power = j.get("result") or {}
+    if code == 200 and power.get("currency") == "KRW":
+        try:
+            value = float(power["cashBuyingPower"])
+            if math.isfinite(value) and value >= 0:
+                return value
+        except (KeyError, ValueError, TypeError):
+            pass
+    return None
+
+
 def when(s):
     try:
         t = dt.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
@@ -431,7 +465,7 @@ def when(s):
         return None
 
 
-def calendar() -> tuple[bool, str | None]:
+def calendar(regular=False) -> tuple[bool, str | None]:
     """(오늘 장이 열리나, 직전 거래일 YYYY-MM-DD)."""
     today = f"{now_kst():%Y-%m-%d}"
     code, j = call("GET", "/api/v1/market-calendar/KR", params={"date": today})
@@ -440,7 +474,13 @@ def calendar() -> tuple[bool, str | None]:
         return False, None
     r = j.get("result") or {}
     t = r.get("today") or {}
-    return t.get("date") == today and t.get("integrated") is not None, (r.get("previousBusinessDay") or {}).get("date")
+    session = t.get("integrated") or {}
+    is_open = t.get("date") == today and bool(session)
+    if regular:
+        hours = session.get("regularMarket") or {}
+        start, end = when(hours.get("startTime")), when(hours.get("endTime"))
+        is_open = bool(is_open and hours.get("singlePriceAuctionStartTime") and start and end and start <= now_kst() < end)
+    return is_open, (r.get("previousBusinessDay") or {}).get("date")
 
 
 def market_open_today() -> bool:
@@ -477,7 +517,8 @@ def micro_list(c):
 
 def orders(c, status, symbol=None, since=None) -> list | None:
     out, cur = [], None
-    for _ in range(10):
+    cursors = set()
+    while True:
         p = {"status": status, "limit": 100}
         if symbol:
             p["symbol"] = symbol
@@ -490,11 +531,222 @@ def orders(c, status, symbol=None, since=None) -> list | None:
             log(f"(orders {status} {symbol or ''} failed HTTP {code})")
             return None
         r = j.get("result") or {}
-        out += r.get("orders") or []
+        if not isinstance(r.get("orders"), list):
+            log(f"(invalid {status} order history)")
+            return None
+        out += r["orders"]
         cur = r.get("nextCursor")
-        if not r.get("hasNext") or not cur:
+        if not r.get("hasNext"):
+            return out
+        if not cur or cur in cursors:
+            log(f"(orders {status} pagination incomplete)")
+            return None
+        cursors.add(cur)
+
+
+# Fixed manual portfolio from config.json at 38c03c2e. Later dashboard edits
+# must not silently designate more stocks as a source of real trading funds.
+A_CODES = frozenset("003350 004960 015760 019180 020000 025000 033270 055490 059100 096760 136490 439260 461300".split())
+A_SNAPSHOT = dt.datetime.fromtimestamp(1794567245, KST)
+
+
+def aplan_sales(c):
+    """Final broker executions only. A canceled order can still contain a sale."""
+    closed = orders(c, "CLOSED")
+    if closed is None:
+        return None
+    result = {}
+    for o in closed:
+        if (o.get("symbol") not in A_CODES or o.get("side") != "SELL" or o.get("currency") != "KRW"
+                or o.get("status") not in {"FILLED", "CANCELED", "REPLACED", "REJECTED"}):
+            continue
+        e = o.get("execution") or {}
+        at = when(e.get("filledAt"))
+        oid = o.get("orderId")
+        if not oid or not at or at < A_SNAPSHOT:
+            continue
+        # An unpublished execution amount, commission or tax is not a confirmed net receipt.
+        try:
+            shares = float(e["filledQuantity"])
+            if not shares.is_integer():
+                continue
+            qty = int(shares)
+            gross, fee, tax = (float(e[k]) for k in ("filledAmount", "commission", "tax"))
+        except (KeyError, TypeError, ValueError):
+            continue
+        net = gross - fee - tax
+        if qty > 0 and math.isfinite(net) and net > 0 and min(fee, tax) >= 0:
+            result[oid] = (at, o["symbol"], qty, net)
+    return result
+
+
+def sync_aplan(c, sales=None):
+    """Credit confirmed profitable sales of the original shares exactly once."""
+    a = c["aplan"]
+    sales = aplan_sales(c) if sales is None else sales
+    if sales is None:
+        return ["A-plan sell history unavailable; will retry"]
+    notes = []
+    for oid, (at, sym, qty, net) in sorted(sales.items(), key=lambda item: item[1][0]):
+        if oid in a["done"] or oid in c["seen"] or at <= when(a["start"]):
+            continue
+        position = a["positions"].get(sym)
+        bot_from = when(a.get("bot_from", {}).get(sym))
+        if not position or not position["left"] or (bot_from and at >= bot_from):
+            continue
+        # A sell already partially filled when tracking began only uses its later shares.
+        prior, prior_net = max(a["partial"].get(oid, [0, 0]), c.get("cnt", {}).get(oid, [0, 0]))
+        if qty <= prior:
+            continue
+        take = min(qty - prior, position["left"])
+        proceeds = round((net - prior_net) * take / (qty - prior))
+        position["left"] -= take
+        a["done"][oid] = True
+        if take and proceeds > position["cost"] * take:
+            c["budget"] = round(num(c["budget"]) + proceeds)
+            notes.append(f"A-plan take-profit {sym} {take} sh -> +{proceeds:,} KRW to microcap budget")
+        elif take:
+            notes.append(f"A-plan sale {sym} {take} sh was not profitable after costs")
+    return notes
+
+
+def verified_past_sales(c, hs, choices):
+    """Identify unspent winning sales when the broker's cash and share histories agree."""
+    ledger, cursors, params = [], set(), {"limit": 100}
+    while True:
+        code, j = call("GET", "/api/v1/transactions", params=params, acct=account(c))
+        page = j.get("result") or {}
+        if code != 200 or not isinstance(page.get("transactions"), list):
+            return set()
+        ledger.extend(x for x in page["transactions"] if x.get("currency") == "KRW")
+        if not page.get("hasNext"):
             break
-    return out
+        cursor = page.get("nextCursor")
+        if not cursor or cursor in cursors:
+            return set()
+        cursors.add(cursor)
+        params["cursor"] = cursor
+    # Settlement and execution dates can differ. Treat possible same-day outflows
+    # conservatively. Later deposits cannot make a previously spent receipt eligible.
+    last_debit = ""
+    for x in ledger:
+        if x.get("isCancellation") or x.get("transactionType") in {"BUY", "WITHDRAWAL", "EXCHANGE_OUT", "FEE"}:
+            last_debit = max(last_debit, x.get("settlementDate") or "9999", (x.get("transactionTime") or "9999")[:10])
+    verified = set()
+    for oid, at, sym, qty, net, _ in choices:
+        rows = [x for x in ledger if x.get("symbol") == sym]
+        if (at.date().isoformat() <= last_debit or not rows
+                or any(x.get("isCancellation") or x.get("transactionType", "").startswith("SECURITIES_TRANSFER") for x in rows)):
+            continue
+        buys = [x for x in rows if x.get("transactionType") == "BUY" and x.get("assetClass") == "STOCK"]
+        sells = [x for x in rows if x.get("transactionType") == "SELL" and x.get("assetClass") == "STOCK"]
+        if not buys or not sells or any(x.get("marketCountry") != "KR" or not x.get("settlementDate")
+                                        or num(x.get("quantity")) <= 0 or num(x.get("netAmount")) <= 0 for x in buys + sells):
+            continue
+        if max(x["settlementDate"] for x in buys) >= min(x["settlementDate"] for x in sells):
+            continue  # Interleaved buys need an individual cost-basis check.
+        bought = sum(num(x["quantity"]) for x in buys)
+        sold = sum(num(x["quantity"]) for x in sells)
+        if bought - sold != num(hs.get(sym, {}).get("quantity")):
+            continue
+        matches = [x for x in sells if num(x["quantity"]) == qty and num(x["netAmount"]) == net
+                   and x["settlementDate"] >= at.date().isoformat()]
+        same_fills = sum((s, q, total) == (sym, qty, net) for _, _, s, q, total, _ in choices)
+        if len(matches) == same_fills == 1 and net * bought > qty * sum(num(x["netAmount"]) for x in buys):
+            verified.add(oid)
+    return verified
+
+
+def cmd_aplan():
+    """Register the legacy portfolio and reconcile already sold, still available proceeds."""
+    c = cfg()
+    started = now_kst()
+    hs = {h["symbol"]: h for h in holdings(c)}
+    sales = aplan_sales(c)
+    opn = orders(c, "OPEN")
+    if sales is None or opn is None:
+        sys.exit("Could not read the complete order history. Run hq toss aplan again.")
+    acct = account(c)
+    cash = krw_cash(acct)
+    if cash is None:
+        sys.exit("KRW buying power unavailable. Run hq toss aplan again.")
+    pending = {p["sym"] for p in c["pending"].values()}
+    bot = set(c["sq"]) | pending | {f["sym"] for f in c.get("fills", []) if f.get("side") == "BUY"}
+    if "aplan" not in c:
+        partial = {}
+        for o in opn:
+            if o.get("symbol") in A_CODES and o.get("currency") == "KRW" and o.get("side") == "SELL":
+                e = o.get("execution") or {}
+                partial[o["orderId"]] = [int(num(e.get("filledQuantity"))),
+                                         num(e.get("filledAmount")) - num(e.get("commission")) - num(e.get("tax"))]
+        c["aplan"] = {"start": started.isoformat(), "positions": {}, "partial": partial, "done": {}}
+        for s in sorted((A_CODES & hs.keys()) - bot):
+            q, cost = int(num(hs[s]["quantity"])), num(hs[s]["averagePurchasePrice"])
+            if q > 0 and cost > 0:
+                c["aplan"]["positions"][s] = {"left": q, "cost": cost}
+    a = c["aplan"]
+    for note in sync_aplan(c, sales):
+        print(note)
+    save(c)
+    print(f"A-plan tracking active for {sum(p['left'] > 0 for p in a['positions'].values())} remaining holdings.")
+    choices = []
+    for oid, (at, sym, q, net) in sorted(sales.items(), key=lambda item: item[1][0], reverse=True):
+        if oid in a["done"] or oid in c["seen"] or sym in bot:
+            continue
+        old_q, old_net = c.get("cnt", {}).get(oid, [0, 0])
+        if old_q >= q or old_net >= net:
+            continue
+        amount = round(net - old_net)
+        choices.append((oid, at, sym, q, net, amount))
+    if not choices:
+        print("No uncredited historical A-plan sell fills.")
+        return
+    room = max(0, cash - num(c["wait"]) - max(0, num(c["budget"])))
+    verified = verified_past_sales(c, hs, choices)
+    proven = {oid: amount for oid, _, _, _, _, amount in choices if oid in verified}
+    matched = sum(proven.values())
+    if proven and matched <= room:
+        c["budget"] = round(num(c["budget"]) + matched)
+        a["done"].update(dict.fromkeys(proven, True))
+        save(c)
+        print(f"Matched unspent A-plan take-profits: +{matched:,} KRW to microcap budget.")
+        choices = [row for row in choices if row[0] not in proven]
+        room -= matched
+    if not choices or room <= 0:
+        return
+    for i, (_, at, sym, _, _, amount) in enumerate(choices, 1):
+        print(f"  {i:2d}  {at:%Y-%m-%d %H:%M}  {sym}  net remaining {amount:,} KRW")
+    print(f"Unallocated KRW cash {room:,.0f}. Select ONLY profitable A-plan sales whose proceeds are still unspent.")
+    print("Enter row numbers (e.g. 1 3), all, or Enter to skip. To use part of a row: 1=50000.")
+    s = input("> ").strip()
+    if not s:
+        return
+    selected = {}
+    try:
+        entries = [str(i) for i in range(1, len(choices) + 1)] if s.lower() == "all" else s.replace(",", " ").split()
+        for entry in entries:
+            index, sep, part = entry.partition("=")
+            n = int(index)
+            if not 1 <= n <= len(choices):
+                raise ValueError
+            oid, _, _, _, _, full = choices[n - 1]
+            amount = int(part) if sep else full
+            if not 0 < amount <= full or oid in selected:
+                raise ValueError
+            selected[oid] = amount
+    except ValueError:
+        sys.exit("Invalid selection. No historical proceeds added.")
+    total = sum(selected.values())
+    cash = krw_cash(acct)
+    if cash is None:
+        sys.exit("KRW buying power unavailable. No historical proceeds added.")
+    room = min(room, max(0, cash - num(c["wait"]) - max(0, num(c["budget"]))))
+    if total > room:
+        sys.exit(f"Selected {total:,} exceeds unallocated KRW cash {room:,.0f}. Run hq toss aplan and use row=amount.")
+    c["budget"] = round(num(c["budget"]) + total)
+    a["done"].update(dict.fromkeys(selected, True))
+    save(c)
+    print(f"Recorded {total:,} KRW from A-plan sales. Microcap sale budget {c['budget']:,} KRW.")
 
 
 def collect(c, hs) -> list:
@@ -509,6 +761,8 @@ def collect(c, hs) -> list:
     keep = {}                                      # 이력 조회 실패 → 다음 실행에 다시 보도록 옛 수량·시각 유지
     snap_t = c.get("snap_t") or {}
     for sym in sorted(set(c["symbols"]) | set(snap)):
+        if "aplan" in c and sym not in c["sq"] and sym not in c["exit"]:
+            continue  # A-plan fills are reconciled by order ID, independent of holdings snapshots.
         before, now = int(snap.get(sym, 0)), held.get(sym, 0)
         if t0 is None or now >= before:
             continue
@@ -567,20 +821,20 @@ def collect(c, hs) -> list:
     return notes
 
 
-def day_open(sym, day):
-    """그날 시가(체결가 비교용). 못 구하면 None."""
+def day_price(sym, day, field):
+    """일자가 일치하는 일봉의 가격. 못 구하면 None."""
     code, j = call("GET", "/api/v1/candles", params={"symbol": sym, "interval": "1d", "count": 5})
     if code != 200:
         return None
     for k in (j.get("result") or {}).get("candles") or []:
         if str(k.get("timestamp", ""))[:10] == day:
-            return num(k.get("openPrice")) or None
+            return num(k.get(field)) or None
     return None
 
 
 def record_fill(c, sym, side, q, px, at):
     day = str(at or "")[:10] or f"{now_kst():%Y-%m-%d}"
-    op = day_open(sym, day)
+    op = day_price(sym, day, "openPrice")
     slip = (px / op - 1) * (1 if side == "BUY" else -1) * 100 if op else None   # +면 시가보다 불리하게 체결
     c["fills"] = (c.get("fills") or [])[-299:] + [{"d": day, "sym": sym, "side": side, "q": q, "px": px, "open": op,
                                                    "slip": None if slip is None else round(slip, 2)}]
@@ -605,13 +859,16 @@ def settle_buys(c) -> list:
         if q > 0:
             if p["sym"] not in c["sq"]:
                 c["sq"].append(p["sym"])
+            if "aplan" in c and p["sym"] in A_CODES:
+                at = e.get("filledAt") or p.get("at") or now_kst().isoformat()
+                c["aplan"].setdefault("bot_from", {}).setdefault(p["sym"], at)
             px = num(e.get("averageFilledPrice"))
             notes.append(f"BOUGHT {p['sym']} {p.get('name', '')} {q} sh at {px:,.0f} ({spent:,.0f} KRW)"
                          + record_fill(c, p["sym"], "BUY", q, px, p.get("at")))
         else:
             if p["sym"] not in c["sq"]:
                 c["symbols"] = [s for s in c["symbols"] if s != p["sym"]]
-            notes.append(f"{p['sym']} {p.get('name', '')} not filled at the open ({o.get('status')}) -> money back, try again tomorrow")
+            notes.append(f"{p['sym']} {p.get('name', '')} order unfilled ({o.get('status')}) -> reserved money returned")
         del c["pending"][oid]
     return notes
 
@@ -663,13 +920,13 @@ def wait_fresh(c, prev):
     return lst, names, sig, red
 
 
-def rebalance(c, hs, prev, notes):
+def rebalance(c, hs, prev, notes, listing=None):
     """매월 첫 거래일: 새 상위 20 확정, 빠진 봇 종목은 매도 목록에, 익절 대기금은 예산으로. 신호가 늦으면 하루 미룸."""
     month = f"{now_kst():%Y-%m}"
-    if c.get("reb") == month:
+    if c.get("reb") == month and c.get("targets"):
         return True, None
-    lst, names, sig, red = wait_fresh(c, prev)
-    if prev and sig < prev:
+    lst, names, sig, red = listing if listing is not None else wait_fresh(c, prev)
+    if not prev or sig != prev:
         notes.append(f"MONTHLY SWAP POSTPONED: list is from {sig}, need {prev} (previous trading day) -> try again tomorrow")
         return False, (lst, names, sig, red)
     n = int(c["n"])
@@ -687,17 +944,18 @@ def rebalance(c, hs, prev, notes):
     return True, (lst, names, sig, red)
 
 
-def plan(c, hs, budget, cash, lst, names):
+def plan(c, hs, budget, cash, lst, names, red=(), price_day=None):
     """살 종목과 금액. (종목, 이름, 수량, 지정가, 금액) 목록과 설명 줄."""
     tg = c.get("targets") or lst[:int(c["n"])]
     pend = {p["sym"] for p in c["pending"].values()}
-    open_buys = {o["symbol"] for o in (orders(c, "OPEN") or []) if o.get("side") == "BUY"}
+    open_orders = orders(c, "OPEN")
+    open_buys = {o["symbol"] for o in (open_orders or []) if o.get("side") == "BUY"}
     since = c.get("reb_date") or "0000"
-    cands = [s for s in tg if s not in hs and s not in pend and s not in open_buys and s not in c["exit"]
+    cands = [s for s in tg if s not in hs and s not in pend and s not in open_buys and s not in c["exit"] and s not in red
              and c["sold"].get(s, "") < since]
-    paper = c["mode"] == "paper"
-    available = cash if paper else min(budget, cash)
-    cash_in_group = cash if paper else budget + num(c.get("wait"))
+    paper_cash = c["mode"] == "paper" and "aplan" not in c
+    available = cash if paper_cash else max(0, min(budget, cash - num(c.get("wait"))))
+    cash_in_group = cash if paper_cash else budget + num(c.get("wait"))
     group = sum(num(hs[s]["lastPrice"]) * num(hs[s]["quantity"]) for s in c["symbols"] if s in hs) + cash_in_group
     slot = group / max(1, int(c["n"]))
     nbot = len([s for s in c["sq"] if s in hs and s not in c["exit"]])
@@ -714,18 +972,27 @@ def plan(c, hs, budget, cash, lst, names):
             break
         if px.get(s, 0) <= 0:
             continue
-        lim = up_tick(px[s] * (1 + float(c["buy_up"])))
+        reference = px[s]
+        if price_day:
+            close = day_price(s, price_day, "closePrice")
+            if not close or close <= 0:
+                continue
+            reference = min(reference, close)
+        lim = up_tick(reference * (1 + float(c["buy_up"])))
         q = int(min(slot, spend) // lim)
         if q < 1:
             continue
         buys.append((s, names.get(s, s), q, lim, q * lim))
         spend -= q * lim
         free -= 1
-    basis = "PAPER, available KRW cash" if paper else "LIVE, sale proceeds"
+    basis = "PAPER, available KRW cash" if paper_cash else f"{c['mode'].upper()}, sale proceeds"
     head = (f"Microcap list {c['list']} (month {c.get('reb') or '-'}, signal {c.get('reb_sig') or '-'}) | "
             f"cash {cash:,.0f} | sale budget {budget:,.0f} | waiting TP money {num(c.get('wait')):,.0f} | "
             f"available to buy {available:,.0f} ({basis}) | quant group {group:,.0f} | slot {slot:,.0f} | "
-            f"bot stocks {nbot}/{c['n']} | free slots {int(c['n']) - nbot - len(pend)} | to sell {', '.join(c['exit']) or '-'}")
+            f"bot stocks {nbot}/{c['n']} | free slots {int(c['n']) - nbot - len(pend)} | to sell {', '.join(c['exit']) or '-'} | "
+            f"autobuy {'ON' if c.get('buy', True) else 'OFF'}")
+    if open_orders is None:
+        return [], head + " | open orders unavailable; retry before buying", [], names
     return buys, head, cands[:10], names
 
 
@@ -737,6 +1004,9 @@ def send_exits(c, hs, acct, live, notes):
     busy = {p["sym"] for p in c["psell"].values()}
     conds = [o for o in open_conds(c) if str(o.get("clientOrderId") or "").startswith(TAG)]
     for s in list(c["exit"]):
+        if "aplan" in c and s not in c["sq"]:
+            c["exit"].remove(s)
+            continue
         h = hs.get(s)
         q = int(num(h["quantity"])) if h else 0
         if q <= 0:
@@ -765,14 +1035,22 @@ def send_exits(c, hs, acct, live, notes):
         time.sleep(0.3)
 
 
-def cmd_buy(quiet=False, force=False, show=False):
+def cmd_buy(quiet=False, force=False, show=False, intraday=False):
     c = cfg()
     live = c["mode"] == "live"
+    if show or not live:
+        c = copy.deepcopy(c)
+    if intraday and (not live or "aplan" not in c):
+        print("Today's A-plan buy requires hq toss aplan and hq toss live.")
+        return
     if not c.get("buy", True) and not show:
         if not quiet:
             print("autobuy is OFF (turn on: hq toss autobuy on)")
         return
-    is_open, prev = calendar()
+    is_open, prev = calendar(regular=True) if intraday else calendar()
+    if intraday and (not is_open or not prev):
+        print("Outside today's KR regular session or calendar unavailable. No DAY orders submitted.")
+        return
     if not show and not force and not is_open:
         if not quiet:
             print("market closed today -> nothing to do")
@@ -781,54 +1059,87 @@ def cmd_buy(quiet=False, force=False, show=False):
     hs = {h["symbol"]: h for h in holdings(c)}
     all_kr(c, hs)
     notes = []
-    if live and not show:
+    if live:
         notes += settle_buys(c) + settle_sells(c) + collect(c, hs)
-        save(c)
-    if show:
-        lst, names, sig, red = micro_list(c)
-        ok = True
-    else:
-        if not live:
-            c = json.loads(json.dumps(c))                   # 모의 모드: 계산만 하고 설정 파일은 안 바꿈
-        ok, got = rebalance(c, hs, prev, notes)
-        lst, names, sig, red = got or micro_list(c)
-        for s in c["sq"]:                                   # 🔴 상장폐지·거래정지 공시가 뜬 봇 종목은 판다
-            if s in red and s in hs and s not in c["exit"]:
-                c["exit"].append(s)
-                notes.append(f"{s} {names.get(s, s)}: red flag (delisting/halt disclosure) -> sell at the open")
-        send_exits(c, hs, acct, live, notes)
+        if "aplan" in c:
+            notes += sync_aplan(c)
+        if not show:
+            save(c)
+    listing = micro_list(c) if show or intraday else None
+    if intraday and listing[2] != prev:
+        print(f"Today's microcap list needs the {prev} close, received {listing[2]}.")
+        return
+    ok, got = rebalance(c, hs, prev, notes, listing)
+    lst, names, sig, red = got or listing or micro_list(c)
+    for s in c["sq"]:
+        if s in red and s in hs and s not in c["exit"]:
+            c["exit"].append(s)
+            notes.append(f"{s} {names.get(s, s)}: red flag (delisting/halt disclosure) -> sell at the open")
+    if not show:
+        if not intraday:
+            send_exits(c, hs, acct, live, notes)
         if live:
             save(c)
-    code, j = call("GET", "/api/v1/buying-power", params={"currency": "KRW"}, acct=acct)
-    cash = num((j.get("result") or {}).get("cashBuyingPower")) if code == 200 else 0.0
-    if code != 200:
-        notes.append(f"buying power check failed HTTP {code} -> no buying today")
+    cash = krw_cash(acct)
+    if cash is None:
+        cash = 0.0
+        notes.append("KRW buying power unavailable")
     budget = num(c["budget"])
-    buys, head, cands, names = plan(c, hs, budget, cash, lst, names)
+    buys, head, cands, names = plan(c, hs, budget, cash, lst, names, red, prev if intraday else None)
+    if not ok:
+        buys = []
     if show:
         print(head)
+        for note in notes:
+            print(note)
         print(f"latest list signal {sig}; this month's top {c['n']}:",
               ", ".join(f"{s} {names.get(s, s)}" for s in (c.get("targets") or lst[:int(c['n'])])))
         print("next to buy when money comes in (about one slot each):", ", ".join(f"{s} {names.get(s, s)}" for s in cands) or "(none)")
         for s, n, q, lim, amt in buys:
             print(f"  would BUY {s} {n} {q} sh, limit {lim:,} (opening auction) = {amt:,.0f} KRW")
-        if code != 200:
-            print(f"  KRW buying power unavailable (HTTP {code})")
-        elif not buys:
-            if live and budget <= 0 < cash:
-                print("  cash is available, but the live sale budget is zero")
+        if not buys:
+            if not ok:
+                print("  no buy until the fresh monthly signal is available")
+            elif live and budget <= 0 < cash:
+                print("  cash is available, but the live sale budget is zero; reconcile past A-plan sells: hq toss aplan")
             else:
                 print("  no eligible buy with the available funds, slots and prices")
         return
-    if not ok:
-        buys = []                                           # 교체가 미뤄진 날은 사지 않음(지난달 목록으로 사지 않게)
+    if intraday:
+        print(head)
+        if not buys:
+            print("No eligible DAY buy. Check sale budget, waiting money, available slots and quotes.")
+            return
+        total = sum(b[4] for b in buys)
+        for s, n, q, lim, amt in buys:
+            print(f"  DAY BUY {s} {n} {q} sh x limit {lim:,} = {amt:,.0f} KRW")
+        print(f"Maximum order amount {total:,} KRW. Type BUY to send these live DAY limit orders.")
+        if input("> ").strip() != "BUY":
+            print("No DAY orders submitted.")
+            return
+        # An interactive preview can remain open while the account or the session changes.
+        if calendar(regular=True) != (True, prev):
+            print("The regular session has changed. No DAY orders submitted.")
+            return
+        open_now = orders(c, "OPEN")
+        held_now = {h["symbol"] for h in holdings(c)}
+        cash_now = krw_cash(acct)
+        if open_now is None or cash_now is None or total > min(budget, cash_now - num(c["wait"])):
+            print("Available cash or order status changed. Run hq toss today for a new plan.")
+            return
+        busy = held_now | {o["symbol"] for o in open_now if o.get("side") == "BUY"}
+        if any(s in busy for s, *_ in buys):
+            print("Holdings or pending orders changed. Run hq toss today for a new plan.")
+            return
+    timing = "DAY" if intraday else "OPG"
+    tag = BTAG + "d" if intraday else BTAG
     for s, n, q, lim, amt in buys:
-        label = f"BUY {s} {n} {q} sh, limit {lim:,} at the open = {amt:,.0f} KRW"
+        label = f"BUY {s} {n} {q} sh, limit {lim:,} ({timing}) = {amt:,.0f} KRW"
         if not live:
             notes.append("would " + label)
             continue
-        body = {"clientOrderId": f"{BTAG}{s}{now_kst():%y%m%d}"[:36], "symbol": s, "side": "BUY",
-                "orderType": "LIMIT", "timeInForce": "OPG", "quantity": str(q), "price": str(lim)}
+        body = {"clientOrderId": f"{tag}{s}{now_kst():%y%m%d}"[:36], "symbol": s, "side": "BUY",
+                "orderType": "LIMIT", "timeInForce": timing, "quantity": str(q), "price": str(lim)}
         code, j = call("POST", "/api/v1/orders", body=body, acct=acct)
         oid = (j.get("result") or {}).get("orderId") if code in (200, 201) else None
         if not oid:
@@ -899,6 +1210,10 @@ def main():
         cmd_buy(quiet="--quiet" in a, force="--force" in a)
     elif a[0] == "plan":
         cmd_buy(show=True)
+    elif a[0] == "aplan":
+        cmd_aplan()
+    elif a[0] == "today":
+        cmd_buy(intraday=True)
     elif a[0] == "fills":
         cmd_fills()
     elif a[0] == "rebalance":

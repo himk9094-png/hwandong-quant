@@ -28,7 +28,7 @@ class TossBudgetTest(unittest.TestCase):
         self.stub("micro_list", return_value=(["TEST"], {}, "2026-11-30", set()))
         self.stub("notify")
         self.stub("log", side_effect=print)
-        responses = {"/api/v1/buying-power": {"cashBuyingPower": cash},
+        responses = {"/api/v1/buying-power": {"currency": "KRW", "cashBuyingPower": cash},
                      "/api/v1/prices": [{"symbol": "TEST", "lastPrice": "1000"}]}
 
         def read_only(method, path, **kwargs):

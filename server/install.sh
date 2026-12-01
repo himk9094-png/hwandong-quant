@@ -13,7 +13,10 @@ mkdir -p "$D"; chmod 700 "$D"
 command -v curl >/dev/null || { apt-get update -y && apt-get install -y curl; }
 command -v python3 >/dev/null || { apt-get update -y && apt-get install -y python3; }
 
-cat > /usr/local/bin/hq <<'__HQ__'
+hq_tmp=$(mktemp /usr/local/bin/.hq.XXXXXX)
+toss_tmp=$(mktemp "$D/.toss.XXXXXX")
+trap 'rm -f "$hq_tmp" "$toss_tmp"' EXIT
+cat > "$hq_tmp" <<'__HQ__'
 #!/usr/bin/env bash
 # hq - hwandong-quant server helper
 set -uo pipefail
@@ -211,13 +214,25 @@ case ${1:-status} in
   log) shift; cmd_log "$@";;
   darttest) cmd_darttest;;
   dartbulk) cmd_dartbulk;;
-  toss) shift; python3 "$D/toss.py" "$@";;
+  toss) shift; exec flock "$D/toss.lock" python3 "$D/toss.py" "$@";;
   _dartbulk) _dartbulk;;
   update) curl -fsSL "https://raw.githubusercontent.com/$REPO/main/server/install.sh?t=$(date +%s)" -o /tmp/hq.sh && bash /tmp/hq.sh;;
   *) echo "hq status | check | token | run daily|coin|collect|micro | log | darttest | dartbulk | toss ... | update";;
 esac
 __HQ__
-chmod 755 /usr/local/bin/hq
+bash -n "$hq_tmp"
+curl -fsSL "https://raw.githubusercontent.com/himk9094-png/hwandong-quant/main/server/toss.py?t=$(date +%s)" -o "$toss_tmp"
+python3 - "$toss_tmp" <<'__PY_CHECK__'
+import ast, pathlib, sys
+tree = ast.parse(pathlib.Path(sys.argv[1]).read_bytes())
+names = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+if not {"cmd_aplan", "cmd_buy", "main"}.issubset(names) or not isinstance(tree.body[-1], ast.If):
+    sys.exit("Downloaded toss.py is incomplete or out of date. Retry the update.")
+__PY_CHECK__
+chmod 700 "$toss_tmp"
+chmod 755 "$hq_tmp"
+mv -f "$toss_tmp" "$D/toss.py"
+mv -f "$hq_tmp" /usr/local/bin/hq
 
 cat > /etc/systemd/system/hq@.service <<'__U__'
 [Unit]
@@ -249,8 +264,6 @@ Unit=hq@coin.service
 [Install]
 WantedBy=timers.target
 __U__
-curl -fsSL "https://raw.githubusercontent.com/himk9094-png/hwandong-quant/main/server/toss.py?t=$(date +%s)" -o "$D/toss.py" \
-  && chmod 700 "$D/toss.py" || echo "(toss.py download failed - run: hq update)"
 cat > /etc/systemd/system/hq-toss.service <<'__U__'
 [Unit]
 Description=hwandong-quant: Toss +20% take-profit conditional orders sync
@@ -258,7 +271,7 @@ Wants=network-online.target
 After=network-online.target
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 /opt/hq/toss.py tp --quiet
+ExecStart=/usr/local/bin/hq toss tp --quiet
 TimeoutStartSec=300
 __U__
 cat > /etc/systemd/system/hq-toss.timer <<'__U__'
@@ -277,7 +290,7 @@ Wants=network-online.target
 After=network-online.target
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 /opt/hq/toss.py buy --quiet
+ExecStart=/usr/local/bin/hq toss buy --quiet
 TimeoutStartSec=1800
 __U__
 cat > /etc/systemd/system/hq-tossbuy.timer <<'__U__'
@@ -332,6 +345,8 @@ Done. Commands:
   hq token       paste a new token          hq run daily start daily now (test)
   hq dartbulk    DART bulk financial files -> GitHub (background, ~20 min)
   hq toss key    Toss Open API keys    hq toss check / pick / tp / live / paper
+  hq toss aplan  track manual A-plan exits and recover unspent historic take-profit fills
+  hq toss today  catch up during the regular session after reviewing today's live DAY limits
   hq toss plan   what the 08:35 rotation would buy/sell  hq toss buy --force   run it now
   hq toss fills  fill price vs open (slippage)          hq toss rebalance     redo the monthly swap at 08:35
   hq run micro   rebuild the morning microcap list now

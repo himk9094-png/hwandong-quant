@@ -1,0 +1,23 @@
+name: Toss strategy tests
+on:
+  pull_request:
+    paths: ["server/**", ".github/workflows/toss-tests.yml"]
+  push:
+    branches: [main]
+    paths: ["server/**", ".github/workflows/toss-tests.yml"]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check the installer and the generated hq command
+        shell: bash
+        run: |
+          bash -n server/install.sh
+          sed -n "/^cat .*<<'__HQ__'$/,/^__HQ__$/p" server/install.sh | sed '1d;$d' > "$RUNNER_TEMP/hq"
+          test -s "$RUNNER_TEMP/hq"
+          bash -n "$RUNNER_TEMP/hq"
+      - name: Test order handling with a local broker stub
+        run: python3 -m unittest discover -s server -v
