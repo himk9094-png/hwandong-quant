@@ -28,7 +28,8 @@ previous day's close (a one-day-older signal cost ~4%p/yr in the backtest, so th
 Your own stocks (anything this bot did not buy) only ever get the +20% take-profit order:
 they are NEVER sold by the monthly swap. The swap only sells stocks this bot bought (the "sq" list)
 that dropped out of the new top 20 (or got a red delisting/halt flag), at the opening auction.
-Rotation rules: only money from selling REGISTERED quant stocks is used (US ETFs, other
+Paper mode models purchases using available KRW cash, including deposited cash.
+Live rotation rules: only money from selling REGISTERED quant stocks is used (US ETFs, other
 stocks and your other cash are never touched). Money from your own stocks' take-profit buys the
 month's microcap stocks you don't hold (up to 20, equal size) the next morning. Money from a bot
 stock's swap-out sale is used the next morning. Money from a bot stock's take-profit waits (refill=false).
@@ -560,7 +561,9 @@ def collect(c, hs) -> list:
     c["snap_t"] = {k: v for k, v in snap_t.items() if k in keep}
     c["snap_at"] = now_kst().isoformat(timespec="seconds")
     c["seen"] = sorted(seen)[-500:]
-    c["cnt"] = dict(list(cnt.items())[-500:])
+    recent = dict(list(cnt.items())[-500:])
+    recent.update({oid: cnt[oid] for oid in c.get("psell", {}) if oid in cnt})
+    c["cnt"] = recent
     return notes
 
 
@@ -614,7 +617,7 @@ def settle_buys(c) -> list:
 
 
 def settle_sells(c) -> list:
-    """교체 매도 주문 결과(돈은 collect가 보유 수량 변화로 잡음). 안 팔렸으면 다음 날 다시."""
+    """교체 매도 주문이 종료되면 이미 반영한 부분 체결을 제외하고 정산한다."""
     notes = []
     for oid, p in list((c.get("psell") or {}).items()):
         code, j = call("GET", f"/api/v1/orders/{oid}", acct=account(c))
@@ -629,10 +632,12 @@ def settle_sells(c) -> list:
         if q > 0:
             sym = p["sym"]
             px = num(e.get("averageFilledPrice"))
-            got = num(e.get("filledAmount")) - num(e.get("commission")) - num(e.get("tax"))
-            c["budget"] = round(num(c["budget"]) + got)     # 교체 매도금은 바로 매수 예산(다음 날 아침 매수)
+            net = num(e.get("filledAmount")) - num(e.get("commission")) - num(e.get("tax"))
+            counted_q, counted_net = c.get("cnt", {}).get(oid, [0, 0.0])
+            got = net - counted_net
+            c["budget"] = round(num(c["budget"]) + got)
             c["seen"] = sorted(set(c.get("seen") or []) | {oid})[-500:]
-            left = int(c["snap"].get(sym, 0)) - q           # collect가 같은 매도를 또 세지 않게 스냅샷도 줄임
+            left = int(c["snap"].get(sym, 0)) - (q - counted_q)
             if left > 0:
                 c["snap"][sym] = left
             else:
@@ -690,11 +695,14 @@ def plan(c, hs, budget, cash, lst, names):
     since = c.get("reb_date") or "0000"
     cands = [s for s in tg if s not in hs and s not in pend and s not in open_buys and s not in c["exit"]
              and c["sold"].get(s, "") < since]
-    group = sum(num(hs[s]["lastPrice"]) * num(hs[s]["quantity"]) for s in c["symbols"] if s in hs) + budget + num(c.get("wait"))
+    paper = c["mode"] == "paper"
+    available = cash if paper else min(budget, cash)
+    cash_in_group = cash if paper else budget + num(c.get("wait"))
+    group = sum(num(hs[s]["lastPrice"]) * num(hs[s]["quantity"]) for s in c["symbols"] if s in hs) + cash_in_group
     slot = group / max(1, int(c["n"]))
     nbot = len([s for s in c["sq"] if s in hs and s not in c["exit"]])
     free = int(c["n"]) - nbot - len(pend)
-    spend = min(budget, cash)
+    spend = available
     px = {}
     if cands:
         code, j = call("GET", "/api/v1/prices", params={"symbols": ",".join(cands[:30])})
@@ -713,8 +721,10 @@ def plan(c, hs, budget, cash, lst, names):
         buys.append((s, names.get(s, s), q, lim, q * lim))
         spend -= q * lim
         free -= 1
-    head = (f"Microcap list {c['list']} (month {c.get('reb') or '-'}, signal {c.get('reb_sig') or '-'}) | budget {budget:,.0f} | "
-            f"waiting TP money {num(c.get('wait')):,.0f} | cash {cash:,.0f} | quant group {group:,.0f} | slot {slot:,.0f} | "
+    basis = "PAPER, available KRW cash" if paper else "LIVE, sale proceeds"
+    head = (f"Microcap list {c['list']} (month {c.get('reb') or '-'}, signal {c.get('reb_sig') or '-'}) | "
+            f"cash {cash:,.0f} | sale budget {budget:,.0f} | waiting TP money {num(c.get('wait')):,.0f} | "
+            f"available to buy {available:,.0f} ({basis}) | quant group {group:,.0f} | slot {slot:,.0f} | "
             f"bot stocks {nbot}/{c['n']} | free slots {int(c['n']) - nbot - len(pend)} | to sell {', '.join(c['exit']) or '-'}")
     return buys, head, cands[:10], names
 
@@ -802,8 +812,13 @@ def cmd_buy(quiet=False, force=False, show=False):
         print("next to buy when money comes in (about one slot each):", ", ".join(f"{s} {names.get(s, s)}" for s in cands) or "(none)")
         for s, n, q, lim, amt in buys:
             print(f"  would BUY {s} {n} {q} sh, limit {lim:,} (opening auction) = {amt:,.0f} KRW")
-        if not buys:
-            print("  nothing to buy now (buy budget comes only from SOLD quant stocks)")
+        if code != 200:
+            print(f"  KRW buying power unavailable (HTTP {code})")
+        elif not buys:
+            if live and budget <= 0 < cash:
+                print("  cash is available, but the live sale budget is zero")
+            else:
+                print("  no eligible buy with the available funds, slots and prices")
         return
     if not ok:
         buys = []                                           # 교체가 미뤄진 날은 사지 않음(지난달 목록으로 사지 않게)
@@ -830,7 +845,11 @@ def cmd_buy(quiet=False, force=False, show=False):
         save(c)
     head2 = "LIVE" if live else "PAPER (nothing sent)"
     if notes:
-        msg = "\n".join(notes) + f"\nbudget left {num(c['budget']):,.0f} KRW · waiting TP money {num(c.get('wait')):,.0f} KRW"
+        if live:
+            balance = f"budget left {num(c['budget']):,.0f} KRW · waiting TP money {num(c.get('wait')):,.0f} KRW"
+        else:
+            balance = f"paper cash after proposed buys {cash - sum(b[4] for b in buys):,.0f} KRW"
+        msg = "\n".join(notes) + "\n" + balance
         log(f"[{head2} buy]\n{msg}")
         notify(f"토스 자동 매매 {'실행' if live else '모의'}", msg)
     elif not quiet:
