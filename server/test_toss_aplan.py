@@ -23,6 +23,11 @@ def transaction(side, day, shares, amount):
             "transactionTime": day + "T09:00:00+09:00", "quantity": str(shares), "netAmount": str(amount)}
 
 
+def transfer(at, amount, side="DEPOSIT", **updates):
+    return {**transaction(side, at.date().isoformat(), 0, amount), "symbol": None, "isinCode": None,
+            "assetClass": None, "settled": True, "transactionTime": at.isoformat(), **updates}
+
+
 class APlanTest(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
@@ -91,6 +96,113 @@ class APlanTest(unittest.TestCase):
         self.assertEqual(self.c["budget"], 99940)
         self.assertEqual(set(self.c["aplan"]["done"]), {"sold"})
         self.assertEqual(self.sent, [])
+
+    def test_split_deposits_skipped_month_and_partial_month(self):
+        self.enroll()
+        self.stub("open_conds", return_value=[])
+        self.transactions = [transfer(NOW - dt.timedelta(seconds=1), 500000),
+                             transfer(NOW.replace(hour=9), 100000), transfer(NOW.replace(hour=10), 260000)]
+        self.clock.return_value = NOW.replace(day=4)
+        toss.cmd_tp()
+        self.assertEqual(self.c["budget"], 300000)
+        self.c["budget"] -= 120000  # funds already reserved for orders
+        toss.cmd_tp()
+        self.clock.return_value = NOW.replace(month=3)
+        toss.cmd_tp()
+        self.assertEqual((self.c["budget"], self.c["contributions"]["month_deposits"]), (180000, 0))
+        self.clock.return_value = NOW.replace(month=4)
+        self.transactions.append(transfer(self.clock.return_value, 70000))
+        toss.cmd_tp()
+        self.assertEqual((self.c["budget"], self.c["contributions"]["month_deposits"]), (250000, 70000))
+
+    def test_transfer_reversals_withdrawals_and_other_cash_sources(self):
+        self.enroll()
+        at = NOW + dt.timedelta(minutes=1)
+        self.clock.return_value = NOW.replace(day=4)
+        credited = transfer(at, 200000)
+        withdrawn = transfer(at + dt.timedelta(minutes=1), 50000, "WITHDRAWAL")
+        self.transactions = [credited, withdrawn, transfer(at, 90000, assetClass="BOND", isinCode="bond"),
+                             transfer(at, 90000, currency="USD", marketCountry="US"),
+                             transfer(at, 90000, "DIVIDEND"), transfer(at, 90000, "EXCHANGE_IN"),
+                             transfer(at, 90000, settled=False)]
+        self.assertTrue(toss.sync_contributions(self.c, []))
+        self.assertEqual(self.c["budget"], 150000)
+        self.transactions[1] = {**withdrawn, "isCancellation": True}
+        toss.sync_contributions(self.c, [])
+        self.assertEqual(self.c["budget"], 200000)
+        self.c["budget"] -= 80000
+        self.transactions[0] = {**credited, "isCancellation": True}
+        toss.sync_contributions(self.c, [])
+        toss.sync_contributions(self.c, [])
+        self.assertEqual(self.c["budget"], -80000)
+        toss.cmd_buy()
+        self.assertEqual(self.sent, [])
+
+    def test_scheduled_buy_waits_for_complete_deposit_pages_and_spends_once(self):
+        self.enroll()
+        self.holdings.return_value = []
+        self.c["n"] = 10
+        self.clock.return_value = NOW.replace(day=4)
+        self.cash = 500000
+        row = transfer(NOW.replace(hour=10), 100000)
+        def paged(method, path, **kw):
+            if path != "/api/v1/transactions":
+                return self.broker(method, path, **kw)
+            if kw["params"].get("cursor") == "next":
+                return 503, {}
+            return 200, {"result": {"transactions": [row], "hasNext": True, "nextCursor": "next"}}
+        self.call.side_effect = paged
+        toss.cmd_buy()
+        self.assertEqual((self.sent, self.c["budget"]), ([], 0))
+        self.call.side_effect = self.broker
+        self.transactions = [row, transfer(NOW.replace(hour=11), 200000)]
+        toss.cmd_buy()
+        toss.cmd_buy()
+        self.assertEqual(len(self.sent), 1)
+        order = self.sent[0]
+        cost = int(order["quantity"]) * int(order["price"])
+        self.assertEqual((order["symbol"], order["timeInForce"], cost), ("MICRO", "OPG", 29 * 1030))
+        self.assertEqual(self.c["budget"], 300000 - cost)
+
+    def test_intraday_withdrawal_while_confirming_with_other_cash_available(self):
+        self.enroll()
+        self.clock.return_value = NOW.replace(hour=12)
+        self.transactions = [transfer(NOW.replace(hour=10), 100000)]
+        def withdraw(_prompt):
+            self.transactions.append(transfer(NOW.replace(hour=11), 100000, "WITHDRAWAL"))
+            return "BUY"
+        with patch("builtins.input", side_effect=withdraw) as ask:
+            toss.cmd_buy(intraday=True)
+        ask.assert_called_once()
+        self.assertEqual((self.sent, self.c["budget"]), ([], 0))
+
+    def test_skipped_history_automatically_credited_when_broker_data_arrives(self):
+        self.closed = [sell("old", "LEGACY", 10, 100000)]
+        with patch("builtins.input", return_value="") as ask:
+            toss.cmd_aplan()
+        ask.assert_called_once()
+        self.stub("open_conds", return_value=[])
+        at = NOW.replace(day=4)
+        self.clock.return_value = at.replace(day=6)
+        bot = {"orderId": "bot", "side": "BUY", "currency": "KRW", "symbol": "MICRO",
+               "clientOrderId": "hqbdMICRO270204", "orderedAt": at.isoformat(),
+               "execution": {"filledAt": at.isoformat(), "settlementDate": "2027-02-06",
+                             "filledQuantity": "10", "averageFilledPrice": "1000", "filledAmount": "10000", "commission": "1"}}
+        self.closed.append(bot)
+        self.c["fills"] = [{"side": "BUY", "d": "2027-02-04", "sym": "MICRO", "q": 10, "px": 1000}]
+        self.transactions = [transaction("BUY", "2027-01-15", 10, 60000), transaction("SELL", "2027-02-04", 10, 99940),
+                             {**transaction("BUY", "2027-02-06", 10, 10001), "symbol": "MICRO"},
+                             {**transaction("FEE", "2027-02-05", 0, 1000), "symbol": None},
+                             transfer(at, 70000)]
+        with patch("builtins.input", side_effect=AssertionError("timer prompted")):
+            toss.cmd_tp()
+            toss.cmd_tp()
+        self.assertEqual(self.c["budget"], 98940 + 70000)
+        self.assertEqual(self.c["aplan"]["done"]["old"], 98940)
+        self.transactions[2]["netAmount"] = "10002"
+        proven = toss.verified_past_sales(self.c, {}, [("old", NOW.replace(day=2), "LEGACY", 10, 99940, 99940)],
+                                          self.closed, toss.aplan_sales(self.c, self.closed))
+        self.assertEqual(proven, {"old": 98940 - 10002})
 
     def test_history_manual_allocation_deducts_already_booked_fills_and_is_idempotent(self):
         self.closed = [sell("a", "LEGACY", 10, 100000)]
