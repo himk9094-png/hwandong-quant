@@ -202,3 +202,75 @@ class APlanTest(unittest.TestCase):
         with patch("builtins.input", side_effect=withdraw):
             toss.cmd_buy(intraday=True)
         self.assertEqual(self.sent, [])
+
+    def test_full_twenty_stock_portfolio_tops_up_an_underweight_position(self):
+        stocks = [f"M{i:02}" for i in range(20)]
+        weak = stocks[-1]
+        self.c.update(aplan={}, n=20, targets=stocks, sq=stocks.copy(), budget=440000)
+        self.cash = 1000000
+        self.holdings.return_value = [
+            {"symbol": s, "quantity": 60 if s == weak else 500, "lastPrice": 1000, "averagePurchasePrice": 1000}
+            for s in stocks
+        ]
+        with redirect_stdout(io.StringIO()) as out:
+            toss.cmd_buy(show=True)
+        self.assertIn("slot 500,000 | bot stocks 20/20 | free slots 0", out.getvalue())
+        self.assertIn(f"would BUY {weak}", out.getvalue())
+        self.assertIn("[top-up]", out.getvalue())
+        self.assertEqual(self.sent, [])
+        toss.cmd_buy()
+        self.assertEqual(len(self.sent), 1)
+        order = self.sent[0]
+        self.assertEqual((order["symbol"], order["side"], order["quantity"], order["price"]), (weak, "BUY", "427", "1030"))
+        self.assertTrue(order["clientOrderId"].startswith("hqbt"))
+        self.assertEqual(self.c["budget"], 440000 - 427 * 1030)
+        toss.cmd_buy()
+        self.assertEqual(len(self.sent), 1)
+        self.call.side_effect = lambda method, path, **kw: (
+            (200, {"result": {"status": "CANCELED"}}) if path == "/api/v1/orders/new-buy"
+            else self.broker(method, path, **kw)
+        )
+        toss.cmd_buy()
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.c["budget"], 440000)
+        self.clock.return_value = NOW + dt.timedelta(days=1)
+        toss.cmd_buy()
+        self.assertEqual(len(self.sent), 2)
+        self.assertNotEqual(self.sent[0]["clientOrderId"], self.sent[1]["clientOrderId"])
+
+    def test_new_positions_come_first_and_unrelated_holdings_are_left_out(self):
+        stocks = ["WEAK", "HELD", "NEW", "SELLING", "LEGACY"]
+        self.c.update(aplan={"positions": {"LEGACY": {"left": 5}}}, n=5, targets=stocks,
+                      sq=["WEAK", "SELLING"], symbols=stocks, budget=800000)
+        self.open = [{"symbol": "SELLING", "side": "SELL"}]
+        holdings = {s: {"quantity": 40 if s == "WEAK" else 5, "lastPrice": 1000, "averagePurchasePrice": 1000}
+                    for s in stocks if s != "NEW"}
+        buys, *_ = toss.plan(self.c, holdings, 800000, 240000, stocks, {})
+        self.assertEqual([s for s, *_ in buys], ["NEW", "WEAK"])
+        self.assertLessEqual(sum(b[-1] for b in buys), 240000)
+
+    def test_today_topup_aborts_if_holding_changes_after_review(self):
+        holding = {"symbol": "MICRO", "quantity": 60, "lastPrice": 1000, "averagePurchasePrice": 1000}
+        self.holdings.side_effect = [[holding], [{**holding, "quantity": 100}]]
+        self.c.update(aplan={}, n=1, sq=["MICRO"], budget=100000)
+        with patch("builtins.input", return_value="BUY") as approve:
+            toss.cmd_buy(intraday=True)
+        approve.assert_called_once()
+        self.assertEqual(self.sent, [])
+
+    def test_partial_topup_does_not_hide_a_sale_in_the_holdings_snapshot(self):
+        self.c.update(aplan={}, sq=["MICRO"], symbols=["MICRO"], snap={"MICRO": 10},
+                      snap_at=NOW.isoformat(), pending={"top-up": {"sym": "MICRO", "topup": True, "reserved": 20000}})
+        toss.collect(self.c, {"MICRO": {"quantity": 12}})
+        self.assertEqual(self.c["snap"], {"MICRO": 10})
+        self.clock.return_value = NOW.replace(day=4)
+        self.closed = [sell("sale", "MICRO", 5, 10000, day=3)]
+        finished = {"status": "FILLED", "execution": {"filledQuantity": 20, "filledAmount": 20000}}
+        self.call.side_effect = lambda method, path, **kw: (
+            (200, {"result": finished}) if path == "/api/v1/orders/top-up" else self.broker(method, path, **kw)
+        )
+        toss.settle_buys(self.c)
+        toss.collect(self.c, {"MICRO": {"quantity": 25}})
+        self.assertEqual(self.c["wait"], 9940)
+        self.assertEqual(self.c["budget"], 0)
+        self.assertEqual(self.c["snap"], {"MICRO": 25})
