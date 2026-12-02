@@ -75,22 +75,24 @@ def band_cfg(b: str):
     return strats, freqs
 
 
+def rank_days(m, F, strats, days, red):
+    rankings = {}
+    for i in sorted(set(days)):
+        for rk in RISKS:
+            X = S.factors(m, F, i - 1, trade_ok=None if red else m["alive"].iloc[i], risk=bool(rk))
+            if red and X is not None:
+                X = X.loc[~pd.Series(m["listing_state"][i].astype(bool), index=m["codes"]).reindex(X.index)]
+            rankings[i, rk] = {s: list(S.score(X, s).dropna().sort_values().index[:max(NS)])
+                               if X is not None else [] for s in strats}
+    return rankings
+
+
 def run_grid(m, F, b: str, red=False):
     strats, freqs = band_cfg(b)
     rows = []
     ns, risks = NS, RISKS
-    # 각 신호일의 순위는 종목 수와 익절률에 공통이다.
-    rankings = {}
-    for f in freqs:
-        for i in S.reb_days(m["dates"], f):
-            for rk in risks:
-                if (i, rk) in rankings:
-                    continue
-                X = S.factors(m, F, i - 1, trade_ok=None if red else m["alive"].iloc[i], risk=bool(rk))
-                if red and X is not None:
-                    X = X.loc[~pd.Series(m["listing_state"][i].astype(bool), index=m["codes"]).reindex(X.index)]
-                rankings[i, rk] = {s: list(S.score(X, s).dropna().sort_values().index[:max(ns)])
-                                   if X is not None else [] for s in strats}
+    days = {i for f in freqs for i in S.reb_days(m["dates"], f)}
+    rankings = rank_days(m, F, strats, days, red)
     for tp in (0, 10, 20, 30):
         rows.extend(run_threshold(m, F, b, strats, freqs, ns, risks, rankings, tp, red))
     band_cfg("S")

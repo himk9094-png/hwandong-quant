@@ -18,8 +18,8 @@ function seg(label,opts,key){
 }
 
 // ---------------------------------------------------------------- 곡선(로그 눈금)
-function chart(lines){
-  var W=600,H=230,pl=44,pr=8,pt=10,pb=26,ns="http://www.w3.org/2000/svg",M=J.months;
+function chart(lines,labels){
+  var W=600,H=230,pl=44,pr=8,pt=10,pb=26,ns="http://www.w3.org/2000/svg",M=labels||J.months;
   var lo=Infinity,hi=-Infinity;
   lines.forEach(function(L){L.c.forEach(function(v){if(v>0){lo=Math.min(lo,v);hi=Math.max(hi,v)}})});
   if(!isFinite(lo))return el("div","small","곡선 없음");
@@ -32,7 +32,7 @@ function chart(lines){
   [0.25,0.5,1,2,4,8,16,32,64,128,256].forEach(function(v){if(v<lo*0.98||v>hi*1.02)return;var y=yy(v);
     mk("line",{x1:pl,x2:W-pr,y1:y,y2:y,stroke:"#2c3754","stroke-width":1});
     var t=mk("text",{x:pl-6,y:y+5,"text-anchor":"end","font-size":15,fill:"#8f9ab3"});t.textContent=v+"배"});
-  var lastY="";M.forEach(function(m,i){var y=m.slice(0,4);if(y!==lastY&&m.slice(5)==="01"&&(+y)%2===0){var t=mk("text",{x:xx(i),y:H-6,"text-anchor":"middle","font-size":15,fill:"#8f9ab3"});t.textContent="'"+y.slice(2)}lastY=y});
+  var lastY="";M.forEach(function(m,i){var y=m.slice(0,4);if(y!==lastY&&(labels||m.slice(5)==="01")&&(+y)%2===0){var t=mk("text",{x:xx(i),y:H-6,"text-anchor":"middle","font-size":15,fill:"#8f9ab3"});t.textContent="'"+y.slice(2)}lastY=y});
   lines.forEach(function(L){
     var d="",pen=false;L.c.forEach(function(v,i){if(v>0){d+=(pen?"L":"M")+xx(i).toFixed(1)+","+yy(v).toFixed(1);pen=true}else pen=false});
     var p=mk("path",{d:d,fill:"none",stroke:L.col,"stroke-width":L.w||2,"stroke-linejoin":"round"});if(L.dash)p.setAttribute("stroke-dasharray",L.dash);
@@ -75,7 +75,17 @@ function card(c,i,o,snap){
 }
 
 // ---------------------------------------------------------------- 화면
+function views(L,season){
+  var nav=el("div","pfbar");nav.setAttribute("aria-label","팩터 분석");nav.setAttribute("role","group");
+  [["#small","전략별 성과"],["#small-season","계절성"]].forEach(function(item,i){
+    var active=season===Boolean(i),b=el("button","tgl"+(active?" on":""),item[1]);
+    b.type="button";b.setAttribute("aria-pressed",active);b.onclick=function(){
+      history.replaceState(history.state,"",location.pathname+location.search+item[0]);X.render();
+    };nav.appendChild(b);
+  });L.appendChild(nav);
+}
 function draw(L){
+  var season=location.hash==="#small-season";views(L,season);
   if(J.bands&&!J.bands.some(function(x){return x.k===st.b}))st.b="S";
   if(st.b!=="S"&&st.f==="W")st.f="Q";
   var hasTP=J.grid.some(function(g){return g.tp===10});
@@ -85,7 +95,12 @@ function draw(L){
   var ord=J.order,s=st.s;if(ord.indexOf(s)<0||!row(s,st.f,st.n,st.r))s=st.s=3;
   var BD=band(),d=el("p","desc");
   d.innerHTML="거래 가능한 보통주 중 <b>"+BD.l+"("+BD.d+")</b>에서 고르는 강환국식 팩터 전략. "+(st.b==="S"?"":"<b>강환국 원래 전략은 소형주용</b>이고, 이 구간은 같은 규칙을 적용해 본 비교용입니다. ")+J.start.slice(0,7).replace("-",".")+"~"+J.asof.slice(0,7).replace("-",".")+" 백테스트 · <b>과거 상장폐지 종목도 분석 대상에 포함</b> · 재무는 공시 다음 날부터 · 전날 종가 신호 → 다음 날 시가 체결 · 수수료+매도세+슬리피지 "+J.slip.toFixed(1)+"% 반영 · 20일 평균 거래대금 "+J.min_val+"억↑. 데이터 "+J.asof+".";
-  L.appendChild(d);
+  if(season){
+    L.appendChild(el("div","sec","11월~4월 투자 vs 연중 투자"));
+    L.appendChild(el("p","desc","11월 첫 거래일 시가에 매수하고 5월 첫 거래일 시가에 매도합니다. 5~10월의 현금 이자는 0%로 가정합니다. 거래정지 보유분은 거래가 재개되는 시가에 매도합니다."));
+    var preset=el("button","tgl","초소형주 · 매월 10종목 · 익절 20% 설정");preset.type="button";
+    preset.onclick=function(){Object.assign(st,{b:"S",f:"M",n:10,r:0,red:1,tp:20,s:0});keep();X.render()};L.appendChild(preset);
+  }else L.appendChild(d);
   if(J.bands)L.appendChild(seg("대상",J.bands.map(function(x){return [x.k,x.l]}),"b"));
   L.appendChild(seg("리밸런싱",st.b==="S"?[["Q","분기"],["M","매월"],["W","매주"]]:[["Q","분기"],["M","매월"]],"f"));
   L.appendChild(seg("종목 수",[[10,"10"],[20,"20"],[30,"30"]],"n"));
@@ -95,6 +110,10 @@ function draw(L){
   if(st.red)L.appendChild(el("p","desc","공시 다음 거래일부터 신규 편입을 막고 보유분은 거래 가능한 첫 시가에 매도합니다. 정지 중인 평가액은 재투자하지 않습니다."));
   if(hasTP)L.appendChild(seg("종목별 익절",[[0,"없음"],[10,"10%"],[20,"20%"],[30,"30%"]],"tp"));
   if(st.tp)L.appendChild(el("p","desc","종가가 평균 매입가보다 "+st.tp+"% 이상 오르면 다음 거래 가능 시가에 전량 매도합니다. 매도 대금은 다음 리밸런싱까지 현금으로 둡니다."));
+
+  if(season){
+    return window.FactorSeason.render(L,st,ord,nm,table,chart,function(k){st.s=k;keep();X.render()});
+  }
 
   // 성과 표
   L.appendChild(el("div","sec",BD.l+" 전략별 성과 · "+FQ[st.f]+" "+st.n+"종목 · 🟡"+(st.r?"빼기":"포함")+(hasRed?" · 🔴"+(st.red?"빼기":"포함"):"")+(st.tp?" · 익절 "+st.tp+"%":"")));

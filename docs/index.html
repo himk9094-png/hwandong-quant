@@ -162,7 +162,7 @@ svg.pfchart,svg.spark{background:var(--panel);border-radius:8px}
 <script>
 (function(){
 "use strict";
-var D=null,R=[],BY={},tab=({"#coin":"coin","#hold":"hold","#small":"small"})[location.hash]||"total",shown=50,query="",sigOnly=false;
+var D=null,R=[],BY={},tab=({"#coin":"coin","#hold":"hold","#small":"small","#small-season":"small"})[location.hash]||"total",shown=50,query="",sigOnly=false;
 var $=function(s){return document.querySelector(s)};
 function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 function nz(v){return v!==null&&v!==undefined}
@@ -360,7 +360,8 @@ else fetch("data/latest.json?t="+Date.now()).then(function(r){if(!r.ok)throw new
 </script>
 <script src="pf.js"></script>
 <script src="hold.js"></script>
-<script src="smallcap.js?v=8551b03"></script>
+<script src="seasonality.js?v=1"></script>
+<script src="smallcap.js?v=season-1"></script>
 <script src="tabperf.js"></script>
 <script src="coin-engine.js"></script>
 <script src="coin.js"></script>

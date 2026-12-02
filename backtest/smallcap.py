@@ -379,9 +379,10 @@ def reb_days(dates, freq):
     return idx
 
 
-def simulate(m, F, strat, freq, n, cost=True, *, close_tp=0, targets=None, red=False):
+def simulate(m, F, strat, freq, n, cost=True, *, close_tp=0, targets=None, red=False,
+             rebalance_days=None, stop=None, winter=False):
     dates = m["dates"]
-    rd = reb_days(dates, freq)
+    rd = reb_days(dates, freq) if rebalance_days is None else rebalance_days
     if not rd:
         return None
     start = rd[0]
@@ -397,7 +398,7 @@ def simulate(m, F, strat, freq, n, cost=True, *, close_tp=0, targets=None, red=F
     watch = {}                 # 익절한 종목 → [판 가격 대비 배수, 판 돈]
     nrb = 0
     restricted = m["listing_state"] if red else None
-    tradable = m["tradable"] if red else None
+    tradable = m["tradable"] if red or winter else None
     pending_exit = set()
     ntp = 0
     cash = 1.0
@@ -406,7 +407,8 @@ def simulate(m, F, strat, freq, n, cost=True, *, close_tp=0, targets=None, red=F
     costpaid = 0.0
     nhold = []
     inv = []                   # 주식 비중(현금 효과 구분용)
-    for i in range(start, len(dates)):
+    stop = len(dates) if stop is None else stop
+    for i in range(start, stop):
         d = dates[i]
         # 오늘 시가까지: 보유 종목에 갭 적용(상장폐지·정지면 그대로)
         for c in list(w):
@@ -421,10 +423,12 @@ def simulate(m, F, strat, freq, n, cost=True, *, close_tp=0, targets=None, red=F
                 watch[c][0] *= 1 + gap[i, k]
         if red:
             pending_exit.update(c for c in w if restricted[i, col[c]])
+        if winter and "05" <= d[4:6] <= "10":
+            pending_exit.update(w)  # 5월 첫 시가부터 매도, 정지분은 거래 재개까지 계속 보유
         exited_today = set()
         for c in tuple(pending_exit):
             k = col[c]
-            if not alive[i, k] or np.isnan(intra[i, k]) or (red and not tradable[i, k]):
+            if not alive[i, k] or np.isnan(intra[i, k]) or (tradable is not None and not tradable[i, k]):
                 continue
             equity = cash + sum(w.values())
             value = w.pop(c)
@@ -584,7 +588,7 @@ def simulate(m, F, strat, freq, n, cost=True, *, close_tp=0, targets=None, red=F
         eq.append(cash + sum(w.values()))
         inv.append(sum(w.values()) / max(eq[-1], 1e-12))
         nhold.append(len(w))
-    e = pd.Series(eq, index=pd.to_datetime(dates[start:]))
+    e = pd.Series(eq, index=pd.to_datetime(dates[start:stop]))
     yrs = (e.index[-1] - e.index[0]).days / 365.25
     cagr = e.iloc[-1] ** (1 / yrs) - 1
     mdd = (e / e.cummax() - 1).min()
