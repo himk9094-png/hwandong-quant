@@ -20,7 +20,7 @@ import pandas as pd
 
 from backtest import collect as C
 from backtest import smallcap as S
-from backtest import listing_risk
+from backtest import listing_risk, seasonality
 
 OUT = C.ROOT / "docs" / "smallcap.json"
 ORDER = [3, 2, 5, 4, 6, 7, 1, 12, 0]          # 화면 순서(이름 있는 7개 → 비교용 2개)
@@ -90,34 +90,46 @@ def rank_days(m, F, strats, days, red):
 def run_grid(m, F, b: str, red=False):
     strats, freqs = band_cfg(b)
     rows = []
-    ns, risks = NS, RISKS
-    days = {i for f in freqs for i in S.reb_days(m["dates"], f)}
+    ordinary = {f: S.reb_days(m["dates"], f) for f in freqs}
+    winter = {f: seasonality.winter_schedule(m["dates"], days) for f, days in ordinary.items()}
+    periods = seasonality.period(m["dates"], next(iter(ordinary.values()))[0])
+    # All supported weekly/monthly/quarterly simulations share the April 2016 start.
+    if any(rd[0] != periods.first for rd in ordinary.values()):
+        raise ValueError("리밸런싱별 공통 시작일을 확인하세요.")
+    days = {i for schedule in (ordinary, winter) for rd in schedule.values() for i in rd}
     rankings = rank_days(m, F, strats, days, red)
+    comparisons = {}
     for tp in (0, 10, 20, 30):
-        rows.extend(run_threshold(m, F, b, strats, freqs, ns, risks, rankings, tp, red))
+        rows.extend(run_threshold(m, F, b, strats, freqs, NS, RISKS, rankings, tp, red,
+                                  ordinary, winter, periods, comparisons))
     band_cfg("S")
-    return rows
+    return rows, comparisons
 
 
-def run_threshold(m, F, b, strats, freqs, ns, risks, rankings, tp, red):
-    rows, curves = [], {}
+def run_threshold(m, F, b, strats, freqs, ns, risks, rankings, tp, red, ordinary, winter, periods, comparisons):
+    rows, curves, winter_curves = [], {}, {}
     for s in strats:
         for f in freqs:
             for n in ns:
                 for rk in risks:
                     targets = {i: ranks[s] for (i, risk), ranks in rankings.items() if risk == rk}
-                    r = S.simulate(m, F, s, f, n, close_tp=tp / 100, targets=targets, red=red)
+                    params = dict(close_tp=tp / 100, targets=targets, red=red)
+                    r = S.simulate(m, F, s, f, n, rebalance_days=ordinary[f], **params)
                     e = r.pop("curve")
+                    w = S.simulate(m, F, s, f, n, rebalance_days=winter[f], winter=True, **params)["curve"]
                     curves[(s, f, n, rk)] = e
+                    winter_curves[(s, f, n, rk)] = w
+                    comparisons[f"{f}/{n}/{rk}/{int(red)}/{tp}/{s}"] = seasonality.compare(e, w, periods)
                     rows.append({"b": b, "red": int(red), "tp": tp, "s": s, "f": f, "n": n, "r": rk, "cagr": r1(r["cagr"] * 100), "mdd": r1(r["mdd"] * 100, 0),
                                  "to": r1(r["turnover"]), "cost": r1(r["cost"] * 100), "hold": r1(r["hold"]), "y": r["yearly"], "_e": e})
-                    log(f"[{b}] {S.NAMES[s]:10s} {f} {n:2d} {'🟡제외' if rk else '      '}: 연 {r['cagr']*100:5.1f}% 낙폭 {r['mdd']*100:4.0f}% · 26년 {r['yearly'].get('2026', 0):+.0f}%")
     S.RISK_FILTER = False
     # 7전략 동일비중: 처음에 7등분해서 각자 굴림(전략 사이 재조정 없음) → 곡선 평균
     for f in freqs:
         for n in ns:
             for rk in risks:
                 e = pd.concat([curves[(s, f, n, rk)] for s in COMBO], axis=1).ffill().mean(axis=1)
+                w = pd.concat([winter_curves[(s, f, n, rk)] for s in COMBO], axis=1).ffill().mean(axis=1)
+                comparisons[f"{f}/{n}/{rk}/{int(red)}/{tp}/99"] = seasonality.compare(e, w, periods)
                 yrs = (e.index[-1] - e.index[0]).days / 365.25
                 ye = e.resample("YE").last()
                 yearly = ye.pct_change()
@@ -237,11 +249,18 @@ def main():
     old = json.loads(OUT.read_text()) if OUT.exists() else {}
     if a.no_grid and any(r.get("red") for r in old.get("grid", [])):
         rows, months = old["grid"], old["months"]
+        grid_asof = old.get("grid_asof", old["asof"])
     else:
         rows = []
+        grid_asof = ymd(dates[-1])
+        periods = seasonality.period(dates, S.reb_days(dates, "M")[0])
         for b, *_ in BANDS:
+            comparisons = {}
             for red in (False, True):
-                rows += run_grid(m, F, b, red)
+                regular_rows, paired_rows = run_grid(m, F, b, red)
+                rows.extend(regular_rows)
+                comparisons.update(paired_rows)
+            seasonality.save_band(OUT.parent / "seasonality", b, periods, comparisons)
         months = finish(rows)
     qi = S.reb_days(dates, "Q")[-1]
     snap_q, snap_now = {"lists": {}, "stocks": {}}, {"lists": {}, "stocks": {}}
@@ -264,7 +283,7 @@ def main():
         "desc": {str(s): DESC[s] for s in ORDER} | {"99": "1~7번 전략에 돈을 7등분해 각자 굴림(서로 재조정 없음)"},
         "order": ORDER[:7] + [99] + ORDER[7:],
         "bands": [{"k": b, "l": l, "d": f"시가총액 하위 {lo*100:.0f}~{hi*100:.0f}%" if b != "A" else "거래 가능한 보통주 전체"} for b, l, lo, hi in BANDS],
-        "grid": rows, "months": months,
+        "grid": rows, "months": months, "grid_asof": grid_asof,
         "q": snap_q, "now": snap_now, "next": nxt, "next_basis": QMONTH.get(int(nxt[5:7])) if nxt else None, "next_fin": next_fin(nxt),
         "alerted": old.get("alerted"),
     }

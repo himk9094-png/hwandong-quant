@@ -445,6 +445,8 @@ def simulate(m, F, strat, freq, n, cost=True, *, close_tp=0, targets=None, red=F
             if hro is not None:
                 ranked = picks(m, F, i, strat, n * 3)
             tgt = targets[i][:n] if targets is not None else picks(m, F, i, strat, n)
+            if winter and "05" <= d[4:6] <= "10":
+                tgt = []
             total = cash + sum(w.values())
             tw = {c: total / len(tgt) for c in tgt} if tgt else {}
             if red:

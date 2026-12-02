@@ -10,15 +10,18 @@ from backtest import smallcap as S
 class FactorSeasonalityTest(unittest.TestCase):
     def test_only_finished_november_to_october_cycles(self):
         dates = pd.bdate_range("2016-03-01", "2018-12-03").strftime("%Y%m%d").tolist()
-        start, ends, years = G.complete_window(dates)
-        self.assertEqual((dates[start], [dates[i] for i in ends], years),
-                         ("20161101", ["20171031", "20181031"], [2016, 2017]))
-        annual, seasonal = G.schedules(dates, "Q", start, ends[-1]+1)
-        self.assertIn(start, annual)
-        self.assertIn(start, seasonal)
-        self.assertIn(dates.index("20171101"), seasonal)
+        first = dates.index("20160401")
+        periods = G.period(dates, first)
+        self.assertEqual((periods.labels[0], periods.labels[-1], periods.years),
+                         ("20160401", "20181203", [2016, 2017]))
+        self.assertEqual([dates[first+i] for i in periods.starts], ["20161031", "20171031"])
+        self.assertEqual([dates[first+i] for i in periods.ends], ["20171031", "20181031"])
+        annual = S.reb_days(dates, "Q")
+        winter = G.winter_schedule(dates, annual)
+        self.assertIn(first, winter)
+        self.assertIn(dates.index("20171101"), winter)
         self.assertNotIn(dates.index("20171101"), annual)
-        self.assertFalse(any("05" <= dates[i][4:6] <= "10" for i in seasonal))
+        self.assertFalse(any("05" <= dates[i][4:6] <= "10" for i in winter))
 
     def test_first_tradable_may_open_pays_costs_and_preserves_the_overnight_gap(self):
         dates = ["20161031", "20161101", "20170428", "20170502", "20170503", "20171031"]
@@ -38,13 +41,35 @@ class FactorSeasonalityTest(unittest.TestCase):
             self.assertAlmostEqual(sim["curve"].iloc[3], after)
             self.assertAlmostEqual(sim["curve"].iloc[-1], after)
 
-    def test_initial_loss_counts_in_drawdown_and_ties_do_not_vote(self):
-        a = np.array([.8, 1., 1.2, 1.2])
-        w = np.array([.9, 1., 1.3, 1.3])
-        p = G.compare(a, w, np.array([1, 3]))
+    def test_partial_seasons_affect_full_cagr_but_do_not_vote(self):
+        dates = pd.bdate_range("2016-04-01", "2018-12-03")
+        periods = G.period(dates.strftime("%Y%m%d").tolist(), 0)
+        a = pd.Series(2., index=dates)
+        a.iloc[0] = 1.
+        w = a.copy()
+        w.loc["2017-10-30":] = 3.
+        w.iloc[-1] = 4.
+        p = G.compare(a, w, periods)
+        years = (dates[-1]-dates[0]).days / 365.25
+        self.assertEqual(p["winter"]["cagr"], round(100 * (4. ** (1 / years)-1), 1))
+        self.assertEqual(p["winter"]["returns"], [50., 0.])
+        self.assertEqual(p["all"]["returns"], [0., 0.])
         self.assertEqual((p["wins"], p["ties"], p["p"]), (1, 1, 1.))
-        self.assertEqual((p["all"]["dd"], p["winter"]["dd"]), (-20., -10.))
-        self.assertIsNone(G.compare(a, a, np.array([1, 3]))["p"])
+        self.assertEqual(p["winter"]["c"], [1., 2., 3., 3., 4.])
+        self.assertIsNone(G.compare(a, a, periods)["p"])
+
+    def test_shared_start_even_when_history_starts_in_cash_month(self):
+        dates = ["20160502", "20161101", "20161201", "20171031", "20171101"]
+        def frame(values):
+            return pd.DataFrame({"A": values}, index=dates)
+        m = dict(dates=dates, codes=["A"], alive=frame([True]*5), ret=frame([0.]*5),
+                 gap=frame([0.]*5), intra=frame([.9, .1, 0., 0., 0.]),
+                 tradable=np.ones((5, 1), dtype=bool), hro=None)
+        rd = G.winter_schedule(dates, [0, 2])
+        sim = S.simulate(m, {}, 0, "Q", 1, cost=False, rebalance_days=rd, winter=True,
+                         targets={i:["A"] for i in rd})
+        self.assertEqual(sim["curve"].iloc[0], 1.)
+        self.assertAlmostEqual(sim["curve"].iloc[1], 1.1)
 
 
 if __name__ == "__main__":

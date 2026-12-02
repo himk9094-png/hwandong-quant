@@ -24,7 +24,11 @@ function chart(lines,labels){
   lines.forEach(function(L){L.c.forEach(function(v){if(v>0){lo=Math.min(lo,v);hi=Math.max(hi,v)}})});
   if(!isFinite(lo))return el("div","small","곡선 없음");
   lo=Math.min(lo,1);var a=Math.log(lo),b=Math.log(hi),rg=(b-a)||1;
-  function xx(i){return pl+i/(M.length-1)*(W-pl-pr)}
+  var times=labels&&labels.map(function(d){return Date.parse(d)});
+  function xx(i){
+    var t=times?(times[i]-times[0])/(times[times.length-1]-times[0]):i/(M.length-1);
+    return pl+t*(W-pl-pr);
+  }
   function yy(v){return pt+(1-(Math.log(v)-a)/rg)*(H-pt-pb)}
   var svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 "+W+" "+H);svg.setAttribute("class","pfchart");svg.style.height="auto";
   svg.setAttribute("role","img");svg.setAttribute("aria-label","자산 곡선(로그 눈금)");
@@ -85,6 +89,7 @@ function views(L,season){
   });L.appendChild(nav);
 }
 function draw(L){
+  var gridEnd=J.grid_asof||J.asof;
   var season=location.hash==="#small-season";views(L,season);
   if(J.bands&&!J.bands.some(function(x){return x.k===st.b}))st.b="S";
   if(st.b!=="S"&&st.f==="W")st.f="Q";
@@ -94,7 +99,7 @@ function draw(L){
   if(!hasTP)st.tp=0;
   var ord=J.order,s=st.s;if(ord.indexOf(s)<0||!row(s,st.f,st.n,st.r))s=st.s=3;
   var BD=band(),d=el("p","desc");
-  d.innerHTML="거래 가능한 보통주 중 <b>"+BD.l+"("+BD.d+")</b>에서 고르는 강환국식 팩터 전략. "+(st.b==="S"?"":"<b>강환국 원래 전략은 소형주용</b>이고, 이 구간은 같은 규칙을 적용해 본 비교용입니다. ")+J.start.slice(0,7).replace("-",".")+"~"+J.asof.slice(0,7).replace("-",".")+" 백테스트 · <b>과거 상장폐지 종목도 분석 대상에 포함</b> · 재무는 공시 다음 날부터 · 전날 종가 신호 → 다음 날 시가 체결 · 수수료+매도세+슬리피지 "+J.slip.toFixed(1)+"% 반영 · 20일 평균 거래대금 "+J.min_val+"억↑. 데이터 "+J.asof+".";
+  d.innerHTML="거래 가능한 보통주 중 <b>"+BD.l+"("+BD.d+")</b>에서 고르는 강환국식 팩터 전략. "+(st.b==="S"?"":"<b>강환국 원래 전략은 소형주용</b>이고, 이 구간은 같은 규칙을 적용해 본 비교용입니다. ")+J.start.slice(0,7).replace("-",".")+"~"+gridEnd.slice(0,7).replace("-",".")+" 백테스트 · <b>과거 상장폐지 종목도 분석 대상에 포함</b> · 재무는 공시 다음 날부터 · 전날 종가 신호 → 다음 날 시가 체결 · 수수료+매도세+슬리피지 "+J.slip.toFixed(1)+"% 반영 · 20일 평균 거래대금 "+J.min_val+"억↑. 데이터 "+J.asof+".";
   if(season){
     L.appendChild(el("div","sec","11월~4월 투자 vs 연중 투자"));
     L.appendChild(el("p","desc","11월 첫 거래일 시가에 매수하고 5월 첫 거래일 시가에 매도합니다. 5~10월의 현금 이자는 0%로 가정합니다. 거래정지 보유분은 거래가 재개되는 시가에 매도합니다."));
@@ -112,15 +117,17 @@ function draw(L){
   if(st.tp)L.appendChild(el("p","desc","종가가 평균 매입가보다 "+st.tp+"% 이상 오르면 다음 거래 가능 시가에 전량 매도합니다. 매도 대금은 다음 리밸런싱까지 현금으로 둡니다."));
 
   if(season){
-    return window.FactorSeason.render(L,st,ord,nm,table,chart,function(k){st.s=k;keep();X.render()});
+    return window.FactorSeason.render(L,st,ord,nm,table,chart,function(k){st.s=k;keep();X.render()},
+      function(k){return row(k,st.f,st.n,st.r)},J.start,gridEnd);
   }
 
   // 성과 표
   L.appendChild(el("div","sec",BD.l+" 전략별 성과 · "+FQ[st.f]+" "+st.n+"종목 · 🟡"+(st.r?"빼기":"포함")+(hasRed?" · 🔴"+(st.red?"빼기":"포함"):"")+(st.tp?" · 익절 "+st.tp+"%":"")));
   var rows=ord.map(function(k){var g=row(k,st.f,st.n,st.r);if(!g)return null;var y=g.y||{};
     return {key:k,on:k===s,bold:k===99,cells:[nm(k),pc(g.cagr),pc(g.mdd),pc(y["2026"],true),pc(y["2025"],true),pc(g.cost)],cls:{1:cls(g.cagr),3:cls(y["2026"]),4:cls(y["2025"])}}}).filter(Boolean);
-  L.appendChild(table(["전략","연수익","최대낙폭","26년","25년","비용/년"],rows,function(k){st.s=k;keep();X.render()}));
-  L.appendChild(el("div","small","줄을 누르면 아래 곡선·종목이 그 전략으로 바뀝니다. 26년은 "+J.asof.slice(5).replace("-","/")+"까지. 비용 = 수수료+세금+슬리피지(계좌 대비 연간)."));
+  L.appendChild(el("div","small","전체 기간 "+J.start+" ~ "+gridEnd));
+  L.appendChild(table(["전략","연복리","최대낙폭","26년","25년","비용/년"],rows,function(k){st.s=k;keep();X.render()}));
+  L.appendChild(el("div","small","줄을 누르면 아래 곡선·종목이 그 전략으로 바뀝니다. 26년은 "+gridEnd.slice(5).replace("-","/")+"까지. 비용 = 수수료+세금+슬리피지(계좌 대비 연간)."));
   var g=row(s,st.f,st.n,st.r);
   var dd=el("p","desc");dd.style.marginTop="8px";dd.innerHTML="<b>"+nm(s)+"</b> — "+(J.desc[String(s)]||"");L.appendChild(dd);
 
