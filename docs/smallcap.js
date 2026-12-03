@@ -3,6 +3,7 @@
 "use strict";
 var X=window.HQ,el=X.el,num=X.num,cls=X.cls;
 var KEY="hq_small_v1",J=null,loading=false,err=false;
+var takeProfits=[];
 var st={b:"S",f:"Q",n:20,r:1,s:3,v:"now",tp:0,red:1};
 try{var sv=JSON.parse(localStorage.getItem(KEY)||"null");if(sv)Object.keys(st).forEach(function(k){if(sv[k]!=null)st[k]=sv[k]})}catch(e){}
 function keep(){try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}}
@@ -12,7 +13,7 @@ function row(s,f,n,r,b){b=b||st.b;for(var i=0;i<J.grid.length;i++){var g=J.grid[
 function nm(s){var x=J.names[String(s)]||String(s);return st.b==="S"?x:x.replace(/^소형주 /,"")}
 function band(){var B=J.bands||[{k:"S",l:"소형주",d:"시가총액 하위 0~20%"}];for(var i=0;i<B.length;i++)if(B[i].k===st.b)return B[i];return B[0]}
 function seg(label,opts,key){
-  var w=el("div",key==="red"?"pff listing-risk":"pff");w.appendChild(el("span",null,label));var b=el("div","pfbar");b.style.margin="0";
+  var w=el("div","pff");if(key==="red")w.classList.add("listing-risk");if(key==="tp")w.classList.add("take-profit");w.appendChild(el("span",null,label));var b=el("div","pfbar");b.style.margin="0";
   opts.forEach(function(o){var t=el("button","tgl"+(st[key]===o[0]?" on":""),o[1]);t.type="button";t.setAttribute("aria-pressed",st[key]===o[0]);t.onclick=function(){st[key]=o[0];keep();X.render()};b.appendChild(t)});
   w.appendChild(b);return w;
 }
@@ -93,10 +94,9 @@ function draw(L){
   var season=location.hash==="#small-season";views(L,season);
   if(J.bands&&!J.bands.some(function(x){return x.k===st.b}))st.b="S";
   if(st.b!=="S"&&st.f==="W")st.f="Q";
-  var hasTP=J.grid.some(function(g){return g.tp===10});
   var hasRed=J.grid.some(function(g){return g.red===1});
   if(!hasRed)st.red=0;
-  if(!hasTP)st.tp=0;
+  if(!takeProfits.includes(st.tp))st.tp=0;
   var ord=J.order,s=st.s;if(ord.indexOf(s)<0||!row(s,st.f,st.n,st.r))s=st.s=3;
   var BD=band(),d=el("p","desc");
   d.innerHTML="거래 가능한 보통주 중 <b>"+BD.l+"("+BD.d+")</b>에서 고르는 강환국식 팩터 전략. "+(st.b==="S"?"":"<b>강환국 원래 전략은 소형주용</b>이고, 이 구간은 같은 규칙을 적용해 본 비교용입니다. ")+J.start.slice(0,7).replace("-",".")+"~"+gridEnd.slice(0,7).replace("-",".")+" 백테스트 · <b>과거 상장폐지 종목도 분석 대상에 포함</b> · 재무는 공시 다음 날부터 · 전날 종가 신호 → 다음 날 시가 체결 · 수수료+매도세+슬리피지 "+J.slip.toFixed(1)+"% 반영 · 20일 평균 거래대금 "+J.min_val+"억↑. 데이터 "+J.asof+".";
@@ -113,7 +113,7 @@ function draw(L){
 
   if(hasRed)L.appendChild(seg("🔴 상장폐지·거래정지 공시",[[1,"빼기"],[0,"포함"]],"red"));
   if(st.red)L.appendChild(el("p","desc","공시 다음 거래일부터 신규 편입을 막고 보유분은 거래 가능한 첫 시가에 매도합니다. 정지 중인 평가액은 재투자하지 않습니다."));
-  if(hasTP)L.appendChild(seg("종목별 익절",[[0,"없음"],[10,"10%"],[20,"20%"],[30,"30%"]],"tp"));
+  if(takeProfits.length>1)L.appendChild(seg("종목별 익절",takeProfits.map(function(tp){return [tp,tp?tp+"%":"없음"]}),"tp"));
   if(st.tp)L.appendChild(el("p","desc","종가가 평균 매입가보다 "+st.tp+"% 이상 오르면 다음 거래 가능 시가에 전량 매도합니다. 매도 대금은 다음 리밸런싱까지 현금으로 둡니다."));
 
   if(season){
@@ -185,7 +185,10 @@ function render(L){
   if(err){L.appendChild(el("div","empty","소형주 전략 데이터를 불러오지 못했습니다."));return}
   L.appendChild(el("div","empty","불러오는 중…"));
   if(loading)return;loading=true;
-  fetch("smallcap.json?t="+Date.now()).then(function(r){if(!r.ok)throw new Error(r.status);return r.json()}).then(function(j){J=j;X.render()}).catch(function(){err=true;X.render()});
+  fetch("smallcap.json?t="+Date.now()).then(function(r){if(!r.ok)throw new Error(r.status);return r.json()}).then(function(j){
+    takeProfits=Array.from(new Set(j.grid.map(function(g){return g.tp||0}))).sort(function(a,b){return a-b});
+    J=j;X.render();
+  }).catch(function(){err=true;X.render()});
 }
 window.SC={render:render};
 })();

@@ -26,6 +26,7 @@ OUT = C.ROOT / "docs" / "smallcap.json"
 ORDER = [3, 2, 5, 4, 6, 7, 1, 12, 0]          # 화면 순서(이름 있는 7개 → 비교용 2개)
 COMBO = [1, 2, 3, 4, 5, 6, 7]                 # 7전략 동일비중
 FREQS, NS, RISKS = ["Q", "M", "W"], [10, 20, 30], [0, 1]
+TAKE_PROFITS = (0, 5, 10, 15, 20, 30)
 TOPN = 30
 DESC = {
     0: "시가총액 가장 작은 순(재무 안 봄) — 비교 기준",
@@ -99,7 +100,7 @@ def run_grid(m, F, b: str, red=False):
     days = {i for schedule in (ordinary, winter) for rd in schedule.values() for i in rd}
     rankings = rank_days(m, F, strats, days, red)
     comparisons = {}
-    for tp in (0, 10, 20, 30):
+    for tp in TAKE_PROFITS:
         rows.extend(run_threshold(m, F, b, strats, freqs, NS, RISKS, rankings, tp, red,
                                   ordinary, winter, periods, comparisons))
     band_cfg("S")
