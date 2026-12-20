@@ -501,19 +501,28 @@ def micro_list(c):
     """아침 초소형주 목록(순위순), 이름, 신호일, 🔴 종목. 못 받으면 소형주 탭 목록(하루 더 늦음)으로 대신."""
     h = {"User-Agent": "hq-toss/1.0", "Accept": "application/vnd.github.raw"}
     try:
-        t = open(f"{D}/token").read().strip()          # hq token (GitHub) 있으면 요청 한도 넉넉
-        if t and "api.github.com" in MICRO:
-            h["Authorization"] = "Bearer " + t
+        tok = open(f"{D}/token").read().strip()          # hq token (GitHub) 있으면 요청 한도 넉넉
     except OSError:
-        pass
-    try:
-        req = urllib.request.Request(f"{MICRO}{'&' if '?' in MICRO else '?'}t={int(time.time())}", headers=h)
-        j = json.loads(urllib.request.urlopen(req, timeout=30).read())
-        if j.get("key") == c.get("list") and j.get("list"):
-            return list(j["list"]), j.get("names") or {}, j.get("sig", ""), set(j.get("red") or [])
-        log(f"(micro_now.json key {j.get('key')} != {c.get('list')} -> using the app list)")
-    except Exception as e:  # noqa: BLE001
-        log(f"(micro_now.json failed: {e} -> using the app list)")
+        tok = ""
+    use = bool(tok) and ("api.github.com" in MICRO or bool(os.environ.get("HQ_MICRO_AUTH")))
+    for auth in ([True] if use else []) + [False]:     # 토큰이 만료·폐기돼도 토큰 없이 한 번 더
+        hh = dict(h, Authorization="Bearer " + tok) if auth else h
+        try:
+            req = urllib.request.Request(f"{MICRO}{'&' if '?' in MICRO else '?'}t={int(time.time())}", headers=hh)
+            j = json.loads(urllib.request.urlopen(req, timeout=30).read())
+            if j.get("key") == c.get("list") and j.get("list"):
+                return list(j["list"]), j.get("names") or {}, j.get("sig", ""), set(j.get("red") or [])
+            log(f"(micro_now.json key {j.get('key')} != {c.get('list')} -> using the app list)")
+            break
+        except urllib.error.HTTPError as e:
+            if auth and e.code in (401, 403):
+                log(f"(GitHub token rejected HTTP {e.code} - expired? renew: hq token) -> retry without it")
+                continue
+            log(f"(micro_now.json failed: HTTP {e.code} -> using the app list)")
+            break
+        except Exception as e:  # noqa: BLE001
+            log(f"(micro_now.json failed: {e} -> using the app list)")
+            break
     band, strat, risk = str(c.get("list") or "S/0/2").split("/")
     raw = urllib.request.urlopen(f"{SITE}/smallcap.json?t={int(time.time())}", timeout=30).read()
     now = json.loads(raw)["now"]

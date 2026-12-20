@@ -42,11 +42,24 @@ topic() { curl -fsS -m 15 "https://raw.githubusercontent.com/$REPO/main/config.j
           | python3 -c 'import json,sys;print(json.load(sys.stdin).get("ntfy_topic",""))' 2>/dev/null; }
 notify() { local t; t=$(topic); [ -n "$t" ] && curl -sS -m 15 -H "Title: $1" -H "Tags: warning" -d "$2" "https://ntfy.sh/$t" >/dev/null; }
 
+token_exp() {  # 토큰 만료일(UTC, 'YYYY-MM-DD HH:MM:SS') — 만료 없는 토큰이면 빈 값
+  curl -sS -m 20 -o /dev/null -D - -A "$UA" -H "Authorization: Bearer ${1:-$(tok)}" "$API" 2>/dev/null \
+    | tr -d '\r' | sed -n 's/^github-authentication-token-expiration: *\(.*\) UTC$/\1/Ip' | head -1
+}
+token_days() { local e; e=$(token_exp "$@"); [ -z "$e" ] && return 1; echo $(( ( $(date -ud "$e" +%s) - $(date +%s) ) / 86400 )); }
+token_warn() {  # 만료 7일 전부터 하루 한 번 ntfy
+  local n f="$D/.token_warned"; n=$(token_days) || return 0
+  [ "$n" -gt 7 ] && return 0
+  [ "$(cat "$f" 2>/dev/null)" = "$(date +%F)" ] && return 0
+  date +%F > "$f"
+  notify "hq: GitHub token expires in $n days" "서버 GitHub 토큰이 ${n}일 뒤 만료됩니다. 만료되면 daily·micro·coin이 제시간에 안 돌고 토스 봇 교체가 미뤄집니다. GitHub에서 새 토큰을 만들고 Lightsail 터미널에서 hq token 으로 넣어 주세요."
+}
+
 check_token() {
   local T=$1 code
   code=$(curl -sS -m 20 -o /dev/null -w '%{http_code}' -A "$UA" -H "Authorization: Bearer $T" "$API/actions/workflows")
   case $code in
-    200) echo "OK - token works (repo + Actions)"; return 0;;
+    200) local e; e=$(token_exp "$T"); echo "OK - token works (repo + Actions), expires: ${e:-never} ${e:+UTC}"; return 0;;
     401) echo "FAIL 401 - token is wrong or expired. Copy it again.";;
     403|404) echo "FAIL $code - token cannot see $REPO. Check: Repository access = Only select -> hwandong-quant, Actions = Read and write.";;
     *) echo "FAIL $code - network problem? try again";;
@@ -71,7 +84,13 @@ cmd_run() {  # hq run daily|coin|collect
   [ -s "$D/token" ] || { echo "No token. Run: hq token"; return 1; }
   for i in 1 2 3; do
     out=$(gh POST "$API/actions/workflows/$w/dispatches" '{"ref":"main"}' 2>&1); code=${out##*$'\n'}
-    if [ "$code" = 204 ]; then echo "$(date '+%F %T') $k started"; return 0; fi
+    if [ "$code" = 204 ]; then echo "$(date '+%F %T') $k started"; [ "$k" = daily ] && token_warn; return 0; fi
+    if [ "$code" = 401 ]; then
+      echo "$(date '+%F %T') $k: GitHub token expired or revoked (HTTP 401)"
+      [ "$(cat "$D/.token_dead" 2>/dev/null)" = "$(date +%F)" ] || { date +%F > "$D/.token_dead"
+        notify "hq: GitHub token expired" "서버 GitHub 토큰이 만료됐습니다(HTTP 401). daily·micro·coin이 GitHub 예약으로 늦게 돌고, 토스 봇은 아침 목록이 늦어 교체·매수를 미룹니다. GitHub에서 새 토큰(이 저장소만, Actions·Contents 읽기/쓰기, 만료 최대로)을 만들어 Lightsail 터미널에서 hq token 으로 넣어 주세요."; }
+      return 1
+    fi
     echo "$(date '+%F %T') $k try $i failed: HTTP $code $(echo "$out" | head -c 200)"
     sleep 20
   done

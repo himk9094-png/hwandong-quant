@@ -50,7 +50,7 @@ GitHub 예약 실행은 30~60분씩 늦게 시작해서, 서울 서버(`hq`)가 
 | 명령 | 내용 |
 |---|---|
 | `hq status` / `hq check` | 예약·토큰 상태 |
-| `hq token` | GitHub fine-grained 토큰(이 저장소만, Actions·Contents 읽기/쓰기) 입력 |
+| `hq token` | GitHub fine-grained 토큰(이 저장소만, Actions·Contents 읽기/쓰기) 입력. **만료 기간은 최대로** — 만료 7일 전부터 매일 ntfy 경고, 만료되면 ntfy(서버 실행·토스 봇 아침 목록이 멈춤) |
 | `hq dartbulk` | DART '재무정보 일괄다운로드'(해외 IP 차단)를 받아 GitHub 릴리스 `dart-bulk`에 올림. 매주 월 23:30 자동 |
 | `hq toss key` / `check` / `pick` / `tp` / `live` / `paper` | 토스 설정 및 체결 정산. 20:15에 종가 익절 신호를 저장하고, 08:35에 전 거래일 종가를 다시 확인 |
 | `hq toss buy` / `plan` / `fills` / `rebalance` | **초소형주 매월 교체**(평일 08:35): 매월 첫 거래일에 봇이 산 종목 중 목록 밖·🔴 종목을 시가 매도, 퀀트 종목 매도금으로 이번 달 목록을 시가 매수. `fills` = 체결가 vs 시가 |
