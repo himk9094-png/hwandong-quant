@@ -82,7 +82,10 @@ def rank_days(m, F, strats, days, red):
         for rk in RISKS:
             X = S.factors(m, F, i - 1, trade_ok=None if red else m["alive"].iloc[i], risk=bool(rk))
             if red and X is not None:
-                X = X.loc[~pd.Series(m["listing_state"][i].astype(bool), index=m["codes"]).reindex(X.index)]
+                bad = m["listing_state"][i].astype(bool)
+                if "guard" in m:
+                    bad = bad | m["guard"][i].astype(bool)
+                X = X.loc[~pd.Series(bad, index=m["codes"]).reindex(X.index)]
             rankings[i, rk] = {s: list(S.score(X, s).dropna().sort_values().index[:max(NS)])
                                if X is not None else [] for s in strats}
     return rankings
@@ -161,6 +164,7 @@ def snapshot(m, F, j: int, trade_i: int | None, ev: pd.DataFrame, last: int, str
     bases = [S.factors(m, F, j, trade_ok=None, risk=bool(rk)) for rk in RISKS] if trade_i is not None else [X0, X1]
     state_day = j + 1
     red = pd.Series(m["listing_state"][state_day], index=m["codes"])
+    guard = pd.Series(m["guard"][state_day] if "guard" in m else 0, index=m["codes"])
     for strat in strats:
         lists[str(strat)] = {}
         for rk, X in ((0, X0), (1, X1)):
@@ -168,7 +172,7 @@ def snapshot(m, F, j: int, trade_i: int | None, ev: pd.DataFrame, last: int, str
             lists[str(strat)][str(rk)] = list(ranks.index[:TOPN])
             base = bases[rk]
             if base is not None:
-                clean = base.loc[red.reindex(base.index).eq(0)]
+                clean = base.loc[red.reindex(base.index).eq(0) & guard.reindex(base.index).eq(0)]
                 clean_ranks = S.score(clean, strat).dropna().sort_values()
                 lists[str(strat)][str(rk + 2)] = list(clean_ranks.index[:TOPN])
             else:
@@ -187,7 +191,7 @@ def snapshot(m, F, j: int, trade_i: int | None, ev: pd.DataFrame, last: int, str
         x = full.loc[c]
         rk = lastev.loc[c] if c in lastev.index else None
         p = per.get(c)
-        o = {"red": int(red[c]), "n": str(m["names"].get(c, c)), "cap": r1(x["cap"] / 1e8, 0), "pbr": r1(x["pbr"], 2), "per": r1(x["per"]), "psr": r1(x["psr"], 2),
+        o = {"red": int(red[c]), "g": int(guard[c]), "n": str(m["names"].get(c, c)), "cap": r1(x["cap"] / 1e8, 0), "pbr": r1(x["pbr"], 2), "per": r1(x["per"]), "psr": r1(x["psr"], 2),
              "pcr": r1(x["pcr"]), "gpa": r1(x["gpa"] * 100 if pd.notna(x["gpa"]) else None), "f": int(x["fscore"]),
              "mom": r1(x["mom"] * 100 if pd.notna(x["mom"]) else None),
              "fin": f"{int(p) // 10} {PERIOD[int(p) % 10]}" if pd.notna(p) else None,
@@ -241,7 +245,9 @@ def main():
     m["cumidx"] = (1 + m["ret"]).cumprod()
     F = S.fundamentals(m)
     m["risk"] = S.risk_matrix(m)
-    m["listing_state"] = listing_risk.build(S.STORE, m["dates"], m["codes"], m["dates"][-1])
+    m["listing_state"] = listing_risk.build(S.STORE, m["dates"], m["codes"], m["dates"][-1],
+                                            traded=((m["val"] > 0) & m["alive"]).to_numpy())
+    m["guard"] = listing_risk.guard(m, C.today_kst().strftime("%Y%m%d"))
     m["tradable"] = (m["intra"].notna() & m["gap"].notna() & (m["val"] > 0)).to_numpy()
     ev = risk_events()
     dates = m["dates"]

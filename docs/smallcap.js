@@ -66,6 +66,9 @@ function card(c,i,o,snap){
   if(o.risk)a.appendChild(el("span","chip","🟡 희석"));
   if(o.red&1)a.appendChild(el("span","chip listing-risk-badge","🔴 상장폐지 위험"));
   if(o.red&2)a.appendChild(el("span","chip listing-risk-badge","🔴 거래정지 공시"));
+  if(o.red&4)a.appendChild(el("span","chip listing-risk-badge","🔴 경고 공시"));
+  if(o.g&1)a.appendChild(el("span","chip listing-risk-badge","🔴 1,000원 미만"));
+  if(o.g&2)a.appendChild(el("span","chip listing-risk-badge","🔴 시총 퇴출 기준 미달"));
   if(o.halt)a.appendChild(el("span","chip st","거래 없음"));
   a.appendChild(el("span","px",o.px!=null?num(o.px):"–"));
   if(snap==="q"&&o.since!=null)a.appendChild(el("span","chg "+cls(o.since),pc(o.since,true)));
@@ -111,8 +114,8 @@ function draw(L){
   L.appendChild(seg("종목 수",[[10,"10"],[20,"20"],[30,"30"]],"n"));
   L.appendChild(seg("🟡 희석 공시 종목",[[1,"빼기"],[0,"포함"]],"r"));
 
-  if(hasRed)L.appendChild(seg("🔴 상장폐지·거래정지 공시",[[1,"빼기"],[0,"포함"]],"red"));
-  if(st.red)L.appendChild(el("p","desc","공시 다음 거래일부터 신규 편입을 막고 보유분은 거래 가능한 첫 시가에 매도합니다. 정지 중인 평가액은 재투자하지 않습니다."));
+  if(hasRed)L.appendChild(seg("🔴 상장폐지·거래정지·경고 공시",[[1,"빼기"],[0,"포함"]],"red"));
+  if(st.red)L.appendChild(el("p","desc","상장폐지·거래정지 공시와 경고 공시(불성실공시법인 지정·예고, 횡령·배임, 감사의견, 관리종목, 1년간)는 다음 거래일부터 신규 편입을 막고 보유분은 거래 가능한 첫 시가에 매도합니다. 직전 종가 1,000원 미만과 코스닥 시총 퇴출 기준 미달(2027.1.1부터 300억) 종목은 새로 사지 않습니다. 정지 중인 평가액은 재투자하지 않습니다."));
   if(takeProfits.length>1)L.appendChild(seg("종목별 익절",takeProfits.map(function(tp){return [tp,tp?tp+"%":"없음"]}),"tp"));
   if(st.tp)L.appendChild(el("p","desc","종가가 평균 매입가보다 "+st.tp+"% 이상 오르면 다음 거래 가능 시가에 전량 매도합니다. 매도 대금은 다음 리밸런싱까지 현금으로 둡니다."));
 
