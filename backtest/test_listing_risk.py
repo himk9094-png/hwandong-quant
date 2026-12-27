@@ -47,9 +47,23 @@ class ListingRiskTest(unittest.TestCase):
              "mcap": pd.DataFrame([[500e8, 250e8, 250e8], [500e8, 250e8, 250e8]], index=idx, columns=CODES),
              "kospi": pd.DataFrame([[False, False, True], [False, False, True]], index=idx, columns=CODES)}
         g = L.guard(m, "20270104")
+        late = L.guard(m, "20280103")
         self.assertEqual(g[1].tolist(), [1, 0, 0])          # 2026: 코스닥 200억 기준 → 250억은 통과, 900원은 막음
-        self.assertEqual(g[2].tolist(), [1, 2, 0])          # 2027.1.1~: 코스닥 300억 → 250억 막음, 코스피는 시총 기준 안 봄
+        self.assertEqual(g[2].tolist(), [1, 0, 0])          # 2027년에도 코스닥 200억 그대로
+        self.assertEqual(late[2].tolist(), [1, 2, 0])       # 2028.1.1~: 코스닥 300억 → 250억 막음, 코스피는 시총 기준 안 봄
         self.assertEqual(L.cap_floor("20260630"), 150e8)
+        self.assertEqual([L.cap_floor("20271231", k) for k in (False, True)], [200e8, 300e8])
+
+    def test_rank_guard_excludes_same_share_in_past(self):
+        dates, codes = ["20160401", "20261224"], [f"{i:06d}" for i in range(10)]
+        frame = lambda rows: pd.DataFrame(rows, index=dates, columns=codes)
+        caps = [100e8, 150e8] + [250e8 + i * 1e8 for i in range(8)]       # 지금 코스닥 10개 중 2개가 200억 미만
+        m = {"dates": dates, "close": frame([[5000] * 10] * 2), "alive": frame([[True] * 10] * 2),
+             "mcap": frame([[c / 10 for c in caps], caps]), "kospi": frame([[False] * 10] * 2)}
+        g, share = L.rank_guard(m, "20261227")
+        self.assertAlmostEqual(share["kosdaq"], .2)
+        for row in g[1:]:                                                  # 시총이 1/10이던 과거에도 맨 밑 2개만 빠짐
+            self.assertEqual(row.tolist(), [2, 2] + [0] * 8)
 
 
 if __name__ == "__main__":

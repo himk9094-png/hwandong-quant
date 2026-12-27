@@ -4,12 +4,13 @@
 var X=window.HQ,el=X.el,num=X.num,cls=X.cls;
 var KEY="hq_small_v1",J=null,loading=false,err=false;
 var takeProfits=[];
-var st={b:"S",f:"Q",n:20,r:1,s:3,v:"now",tp:0,red:1};
+var st={b:"S",f:"Q",n:20,r:1,s:3,v:"now",tp:0,red:1,law:0};
+var LW=null,lawState="",lawOn=false;   // 지금 퇴출 기준 결과(smallcap_law.json)
 try{var sv=JSON.parse(localStorage.getItem(KEY)||"null");if(sv)Object.keys(st).forEach(function(k){if(sv[k]!=null)st[k]=sv[k]})}catch(e){}
 function keep(){try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}}
 var FQ={Q:"분기",M:"매월",W:"매주"};
 function pc(v,sign){return v==null?"–":(sign&&v>0?"+":"")+v.toFixed(1)+"%"}
-function row(s,f,n,r,b){b=b||st.b;for(var i=0;i<J.grid.length;i++){var g=J.grid[i];if((g.b||"S")===b&&g.s===s&&g.f===f&&g.n===n&&g.r===r&&(g.red||0)===st.red&&(g.tp||0)===st.tp)return g}return null}
+function row(s,f,n,r,b,raw){b=b||st.b;var G=lawOn&&!raw?LW.grid:J.grid;for(var i=0;i<G.length;i++){var g=G[i];if((g.b||"S")===b&&g.s===s&&g.f===f&&g.n===n&&g.r===r&&(g.red||0)===st.red&&(g.tp||0)===st.tp)return g}return null}
 function nm(s){var x=J.names[String(s)]||String(s);return st.b==="S"?x:x.replace(/^소형주 /,"")}
 function band(){var B=J.bands||[{k:"S",l:"소형주",d:"시가총액 하위 0~20%"}];for(var i=0;i<B.length;i++)if(B[i].k===st.b)return B[i];return B[0]}
 function seg(label,opts,key){
@@ -83,6 +84,10 @@ function card(c,i,o,snap){
 }
 
 // ---------------------------------------------------------------- 화면
+function loadLaw(){
+  if(LW||lawState)return;lawState="load";
+  fetch("smallcap_law.json?t="+Date.now()).then(function(r){if(!r.ok)throw new Error(r.status);return r.json()}).then(function(j){LW=j;lawState="";X.render()}).catch(function(){lawState="err";X.render()});
+}
 function views(L,season){
   var nav=el("div","pfbar");nav.setAttribute("aria-label","팩터 분석");nav.setAttribute("role","group");
   [["#small","전략별 성과"],["#small-season","계절성"]].forEach(function(item,i){
@@ -100,6 +105,9 @@ function draw(L){
   var hasRed=J.grid.some(function(g){return g.red===1});
   if(!hasRed)st.red=0;
   if(!takeProfits.includes(st.tp))st.tp=0;
+  var lawCan=st.b==="S"&&st.red===1&&!season;
+  if(lawCan&&st.law)loadLaw();
+  lawOn=Boolean(lawCan&&st.law&&LW);
   var ord=J.order,s=st.s;if(ord.indexOf(s)<0||!row(s,st.f,st.n,st.r))s=st.s=3;
   var BD=band(),d=el("p","desc");
   d.innerHTML="거래 가능한 보통주 중 <b>"+BD.l+"("+BD.d+")</b>에서 고르는 강환국식 팩터 전략. "+(st.b==="S"?"":"<b>강환국 원래 전략은 소형주용</b>이고, 이 구간은 같은 규칙을 적용해 본 비교용입니다. ")+J.start.slice(0,7).replace("-",".")+"~"+gridEnd.slice(0,7).replace("-",".")+" 백테스트 · <b>과거 상장폐지 종목도 분석 대상에 포함</b> · 재무는 공시 다음 날부터 · 전날 종가 신호 → 다음 날 시가 체결 · 수수료+매도세+슬리피지 "+J.slip.toFixed(1)+"% 반영 · 20일 평균 거래대금 "+J.min_val+"억↑. 데이터 "+J.asof+".";
@@ -115,7 +123,15 @@ function draw(L){
   L.appendChild(seg("🟡 희석 공시 종목",[[1,"빼기"],[0,"포함"]],"r"));
 
   if(hasRed)L.appendChild(seg("🔴 상장폐지·거래정지·경고 공시",[[1,"빼기"],[0,"포함"]],"red"));
-  if(st.red)L.appendChild(el("p","desc","상장폐지·거래정지 공시와 경고 공시(불성실공시법인 지정·예고, 횡령·배임, 감사의견, 관리종목, 1년간)는 다음 거래일부터 신규 편입을 막고 보유분은 거래 가능한 첫 시가에 매도합니다. 직전 종가 1,000원 미만과 코스닥 시총 퇴출 기준 미달(2027.1.1부터 300억) 종목은 새로 사지 않습니다. 정지 중인 평가액은 재투자하지 않습니다."));
+  if(st.red)L.appendChild(el("p","desc","상장폐지·거래정지 공시와 경고 공시(불성실공시법인 지정·예고, 횡령·배임, 감사의견, 관리종목, 1년간)는 다음 거래일부터 신규 편입을 막고 보유분은 거래 가능한 첫 시가에 매도합니다. 직전 종가 1,000원 미만과 코스닥 시총 퇴출 기준 미달(2028.1.1부터 300억) 종목은 새로 사지 않습니다. 정지 중인 평가액은 재투자하지 않습니다."));
+  if(lawCan){
+    L.appendChild(seg("퇴출 기준",[[0,"과거 그대로"],[1,"지금 기준으로 보기"]],"law"));
+    var lp=el("p","desc");
+    if(!st.law)lp.textContent="'과거 그대로'는 지금 규정이면 못 살 맨 밑바닥 종목까지 산 결과입니다. 앞으로를 볼 때는 '지금 기준으로 보기'가 더 가깝습니다.";
+    else if(LW)lp.innerHTML="지금 시총 퇴출 기준(코스닥 "+LW.floor.kosdaq+"억·코스피 "+LW.floor.kospi+"억)에 못 미치는 종목은 <b>코스닥 하위 "+LW.share.kosdaq+"%·코스피 하위 "+LW.share.kospi+"%</b>입니다. 과거에도 같은 순위의 종목을 빼고 다시 계산했습니다.";
+    else lp.textContent=lawState==="err"?"지금 기준 결과를 불러오지 못해 과거 그대로의 숫자를 보여줍니다. 새로고침해 주세요.":"지금 기준 결과를 불러오는 중입니다. 아래는 아직 과거 그대로의 숫자입니다.";
+    L.appendChild(lp);
+  }
   if(takeProfits.length>1)L.appendChild(seg("종목별 익절",takeProfits.map(function(tp){return [tp,tp?tp+"%":"없음"]}),"tp"));
   if(st.tp)L.appendChild(el("p","desc","종가가 평균 매입가보다 "+st.tp+"% 이상 오르면 다음 거래 가능 시가에 전량 매도합니다. 매도 대금은 다음 리밸런싱까지 현금으로 둡니다."));
 
@@ -125,11 +141,11 @@ function draw(L){
   }
 
   // 성과 표
-  L.appendChild(el("div","sec",BD.l+" 전략별 성과 · "+FQ[st.f]+" "+st.n+"종목 · 🟡"+(st.r?"빼기":"포함")+(hasRed?" · 🔴"+(st.red?"빼기":"포함"):"")+(st.tp?" · 익절 "+st.tp+"%":"")));
+  L.appendChild(el("div","sec",BD.l+" 전략별 성과 · "+FQ[st.f]+" "+st.n+"종목 · 🟡"+(st.r?"빼기":"포함")+(hasRed?" · 🔴"+(st.red?"빼기":"포함"):"")+(st.tp?" · 익절 "+st.tp+"%":"")+(lawOn?" · 지금 퇴출 기준":"")));
   var rows=ord.map(function(k){var g=row(k,st.f,st.n,st.r);if(!g)return null;var y=g.y||{};
-    return {key:k,on:k===s,bold:k===99,cells:[nm(k),pc(g.cagr),pc(g.mdd),pc(y["2026"],true),pc(y["2025"],true),pc(g.cost)],cls:{1:cls(g.cagr),3:cls(y["2026"]),4:cls(y["2025"])}}}).filter(Boolean);
+    return {key:k,on:k===s,bold:k===99,cells:[nm(k),pc(g.cagr)].concat(lawOn?[pc((row(k,st.f,st.n,st.r,null,true)||{}).cagr)]:[],[pc(g.mdd),pc(y["2026"],true),pc(y["2025"],true),pc(g.cost)]),cls:lawOn?{1:cls(g.cagr),4:cls(y["2026"]),5:cls(y["2025"])}:{1:cls(g.cagr),3:cls(y["2026"]),4:cls(y["2025"])}}}).filter(Boolean);
   L.appendChild(el("div","small","전체 기간 "+J.start+" ~ "+gridEnd));
-  L.appendChild(table(["전략","연복리","최대낙폭","26년","25년","비용/년"],rows,function(k){st.s=k;keep();X.render()}));
+  L.appendChild(table(["전략","연복리"].concat(lawOn?["과거 그대로"]:[],["최대낙폭","26년","25년","비용/년"]),rows,function(k){st.s=k;keep();X.render()}));
   L.appendChild(el("div","small","줄을 누르면 아래 곡선·종목이 그 전략으로 바뀝니다. 26년은 "+gridEnd.slice(5).replace("-","/")+"까지. 비용 = 수수료+세금+슬리피지(계좌 대비 연간)."));
   var g=row(s,st.f,st.n,st.r);
   var dd=el("p","desc");dd.style.marginTop="8px";dd.innerHTML="<b>"+nm(s)+"</b> — "+(J.desc[String(s)]||"");L.appendChild(dd);

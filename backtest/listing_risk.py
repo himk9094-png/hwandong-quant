@@ -88,14 +88,14 @@ def warnings(store, dates, codes, through, days=WARN_DAYS, since=None):
     return out
 
 
-# 코스닥 시가총액 퇴출 기준(30거래일 연속 미달 → 관리, 이후 90거래일 안에 45거래일 연속 회복 못 하면 상장폐지)
-# 금융위 2026-02-12 발표: 2026.1 150억 · 2026.7.1 200억 · 2027.1.1 300억. 코스피 기준은 반영 안 함.
-KOSDAQ_CAP = (("20270101", 300e8), ("20260701", 200e8), ("20260101", 150e8), ("00000000", 40e8))
+# 시가총액 퇴출 기준 (시행일, 코스닥, 코스피). 30거래일 연속 미달 → 관리종목.
+# 금융위 2026-12-16 의결 개정 규정: 2027년 말까지 200억/300억 그대로, 300억/500억은 2028.1.1부터(두 번 미뤄짐).
+CAPS = (("20280101", 300e8, 500e8), ("20260701", 200e8, 300e8), ("20260101", 150e8, 200e8), ("00000000", 40e8, 50e8))
 PENNY = 1000          # 1,000원 미만 30거래일 연속도 같은 방식으로 퇴출(코스피 포함)
 
 
-def cap_floor(ymd: str) -> float:
-    return next(v for d, v in KOSDAQ_CAP if ymd >= d)
+def cap_floor(ymd: str, kospi: bool = False) -> float:
+    return next(p if kospi else q for d, q, p in CAPS if ymd >= d)
 
 
 def guard(m, today: str | None = None):
@@ -110,3 +110,25 @@ def guard(m, today: str | None = None):
     with np.errstate(invalid="ignore"):
         out[1:] = (close < PENNY).astype(np.uint8) | ((kosdaq & (mcap < floors)).astype(np.uint8) << 1)
     return out
+
+
+def rank_guard(m, today: str | None = None):
+    """'지금 퇴출 기준으로 보기'용 guard. 지금 기준(코스닥·코스피 시총)에 못 미치는 종목의 비율을 시장별로 재서,
+    과거에도 같은 비율의 맨 밑 종목을 뺀다(과거엔 시총 전체가 작아 200억을 그대로 대면 너무 많이 빠짐). 행은 guard와 같다."""
+    close = m["close"].to_numpy(dtype=float)
+    mcap = m["mcap"].to_numpy(dtype=float)
+    kospi = m["kospi"].fillna(False).to_numpy(dtype=bool)
+    alive = m["alive"].to_numpy(dtype=bool) & np.isfinite(mcap)
+    now = max(today or m["dates"][-1], m["dates"][-1])
+    share = {}
+    out = np.zeros((len(m["dates"]) + 1, close.shape[1]), dtype=np.uint8)
+    with np.errstate(invalid="ignore"):
+        out[1:] = (close < PENNY).astype(np.uint8)
+        for name, side in (("kosdaq", ~kospi), ("kospi", kospi)):
+            last = mcap[-1][alive[-1] & side[-1]]
+            share[name] = float((last < cap_floor(now, name == "kospi")).mean()) if len(last) else 0.0
+            for i in range(len(mcap)):
+                pool = mcap[i][alive[i] & side[i]]
+                if len(pool):
+                    out[i + 1] |= (side[i] & (mcap[i] < np.quantile(pool, share[name]))).astype(np.uint8) << 1
+    return out, share
