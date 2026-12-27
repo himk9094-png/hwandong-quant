@@ -113,7 +113,7 @@ def guard(m, today: str | None = None):
 
 
 def rank_guard(m, today: str | None = None):
-    """'지금 퇴출 기준으로 보기'용 guard. 지금 기준(코스닥·코스피 시총)에 못 미치는 종목의 비율을 시장별로 재서,
+    """앱 백테스트용 guard. 지금 기준(코스닥·코스피 시총)에 못 미치는 종목의 비율을 시장별로 재서,
     과거에도 같은 비율의 맨 밑 종목을 뺀다(과거엔 시총 전체가 작아 200억을 그대로 대면 너무 많이 빠짐). 행은 guard와 같다."""
     close = m["close"].to_numpy(dtype=float)
     mcap = m["mcap"].to_numpy(dtype=float)

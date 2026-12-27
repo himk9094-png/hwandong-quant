@@ -3,7 +3,6 @@
   python -m backtest.smallcap_app             # 전략 그리드 백테스트 + 지금 종목 목록 → docs/smallcap.json
   python -m backtest.smallcap_app --no-grid   # 그리드는 지난 결과 그대로, 종목 목록만 갱신
   python -m backtest.smallcap_app --no-alert  # 알림 안 보냄
-  python -m backtest.smallcap_app --law-only  # '지금 퇴출 기준으로 보기'(docs/smallcap_law.json)만 다시 계산
 
 store/ (data 브랜치)의 KRX 일별 시세·DART 재무·공시가 있어야 한다(collect 작업이 매일 밤 채움).
 """
@@ -24,7 +23,6 @@ from backtest import smallcap as S
 from backtest import listing_risk, seasonality
 
 OUT = C.ROOT / "docs" / "smallcap.json"
-LAW = C.ROOT / "docs" / "smallcap_law.json"     # '지금 퇴출 기준으로 보기' 결과(버튼 누를 때만 받음)
 ORDER = [3, 2, 5, 4, 6, 7, 1, 12, 0]          # 화면 순서(이름 있는 7개 → 비교용 2개)
 COMBO = [1, 2, 3, 4, 5, 6, 7]                 # 7전략 동일비중
 FREQS, NS, RISKS = ["Q", "M", "W"], [10, 20, 30], [0, 1]
@@ -79,12 +77,13 @@ def band_cfg(b: str):
 
 
 def rank_days(m, F, strats, days, red):
+    """guard(퇴출 기준에 걸리는 순위)는 항상 빼고, 🔴 공시 종목은 red일 때만 뺀다."""
     rankings = {}
     for i in sorted(set(days)):
         for rk in RISKS:
             X = S.factors(m, F, i - 1, trade_ok=None if red else m["alive"].iloc[i], risk=bool(rk))
-            if red and X is not None:
-                bad = m["listing_state"][i].astype(bool)
+            if X is not None and (red or "guard" in m):
+                bad = m["listing_state"][i].astype(bool) if red else np.zeros(len(m["codes"]), dtype=bool)
                 if "guard" in m:
                     bad = bad | m["guard"][i].astype(bool)
                 X = X.loc[~pd.Series(bad, index=m["codes"]).reindex(X.index)]
@@ -112,19 +111,6 @@ def run_grid(m, F, b: str, red=False):
     return rows, comparisons
 
 
-def run_law(m, F, today):
-    """소형주·🔴 빼기 그리드를 '지금 퇴출되는 순위의 종목을 과거에도 뺀' 조건으로 다시 계산."""
-    guard, share = listing_risk.rank_guard(m, today)
-    m = {**m, "guard": guard}
-    strats, freqs = band_cfg("S")
-    ordinary = {f: S.reb_days(m["dates"], f) for f in freqs}
-    rankings = rank_days(m, F, strats, {i for rd in ordinary.values() for i in rd}, True)
-    rows = []
-    for tp in TAKE_PROFITS:
-        rows.extend(run_threshold(m, F, "S", strats, freqs, NS, RISKS, rankings, tp, True, ordinary, None, None, None))
-    return rows, share
-
-
 def run_threshold(m, F, b, strats, freqs, ns, risks, rankings, tp, red, ordinary, winter, periods, comparisons):
     rows, curves, winter_curves = [], {}, {}
     for s in strats:
@@ -136,10 +122,9 @@ def run_threshold(m, F, b, strats, freqs, ns, risks, rankings, tp, red, ordinary
                     r = S.simulate(m, F, s, f, n, rebalance_days=ordinary[f], **params)
                     e = r.pop("curve")
                     curves[(s, f, n, rk)] = e
-                    if winter is not None:
-                        w = S.simulate(m, F, s, f, n, rebalance_days=winter[f], winter=True, **params)["curve"]
-                        winter_curves[(s, f, n, rk)] = w
-                        comparisons[f"{f}/{n}/{rk}/{int(red)}/{tp}/{s}"] = seasonality.compare(e, w, periods)
+                    w = S.simulate(m, F, s, f, n, rebalance_days=winter[f], winter=True, **params)["curve"]
+                    winter_curves[(s, f, n, rk)] = w
+                    comparisons[f"{f}/{n}/{rk}/{int(red)}/{tp}/{s}"] = seasonality.compare(e, w, periods)
                     rows.append({"b": b, "red": int(red), "tp": tp, "s": s, "f": f, "n": n, "r": rk, "cagr": r1(r["cagr"] * 100), "mdd": r1(r["mdd"] * 100, 0),
                                  "to": r1(r["turnover"]), "cost": r1(r["cost"] * 100), "hold": r1(r["hold"]), "y": r["yearly"], "_e": e})
     S.RISK_FILTER = False
@@ -148,9 +133,8 @@ def run_threshold(m, F, b, strats, freqs, ns, risks, rankings, tp, red, ordinary
         for n in ns:
             for rk in risks:
                 e = pd.concat([curves[(s, f, n, rk)] for s in COMBO], axis=1).ffill().mean(axis=1)
-                if winter is not None:
-                    w = pd.concat([winter_curves[(s, f, n, rk)] for s in COMBO], axis=1).ffill().mean(axis=1)
-                    comparisons[f"{f}/{n}/{rk}/{int(red)}/{tp}/99"] = seasonality.compare(e, w, periods)
+                w = pd.concat([winter_curves[(s, f, n, rk)] for s in COMBO], axis=1).ffill().mean(axis=1)
+                comparisons[f"{f}/{n}/{rk}/{int(red)}/{tp}/99"] = seasonality.compare(e, w, periods)
                 yrs = (e.index[-1] - e.index[0]).days / 365.25
                 ye = e.resample("YE").last()
                 yearly = ye.pct_change()
@@ -185,6 +169,8 @@ def snapshot(m, F, j: int, trade_i: int | None, ev: pd.DataFrame, last: int, str
     for strat in strats:
         lists[str(strat)] = {}
         for rk, X in ((0, X0), (1, X1)):
+            if X is not None:
+                X = X.loc[guard.reindex(X.index).eq(0)]
             ranks = S.score(X, strat).dropna().sort_values() if X is not None else pd.Series(dtype=float)
             lists[str(strat)][str(rk)] = list(ranks.index[:TOPN])
             base = bases[rk]
@@ -250,21 +236,10 @@ def next_fin(d: str) -> str | None:
     return {4: f"{y - 1} 사업", 6: f"{y} 1분기", 9: f"{y} 반기", 12: f"{y} 3분기"}.get(mo)
 
 
-def save_law(m, F):
-    today = C.today_kst().strftime("%Y%m%d")
-    rows, share = run_law(m, F, today)
-    months = finish(rows)
-    floors = {k: listing_risk.cap_floor(today, k == "kospi") / 1e8 for k in ("kosdaq", "kospi")}
-    LAW.write_text(json.dumps({"asof": ymd(m["dates"][-1]), "share": {k: round(v * 100, 1) for k, v in share.items()},
-                               "floor": floors, "months": months, "grid": rows}, ensure_ascii=False, separators=(",", ":")))
-    log(f"저장 {LAW} ({LAW.stat().st_size // 1024} KB) · 퇴출 순위 {share}")
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-grid", action="store_true")
     ap.add_argument("--no-alert", action="store_true")
-    ap.add_argument("--law-only", action="store_true", help="docs/smallcap_law.json만 다시 계산")
     ap.add_argument("--slip", type=float, default=0.005)
     a = ap.parse_args()
     t = time.time()
@@ -281,25 +256,28 @@ def main():
     dates = m["dates"]
     last = len(dates) - 1
     log(f"시세 {len(dates)}일 · 마지막 {dates[-1]} ({time.time() - t:.0f}초)")
-    if a.law_only:
-        return save_law(m, F)
     old = json.loads(OUT.read_text()) if OUT.exists() else {}
     if a.no_grid and any(r.get("red") for r in old.get("grid", [])):
         rows, months = old["grid"], old["months"]
         grid_asof = old.get("grid_asof", old["asof"])
+        floor = old.get("floor")
     else:
         rows = []
         grid_asof = ymd(dates[-1])
+        # 백테스트는 '지금 퇴출되는 순위'의 종목을 과거에도 뺀다(못 사는 종목으로 낸 수익을 보여주지 않게)
+        day = C.today_kst().strftime("%Y%m%d")
+        past, share = listing_risk.rank_guard(m, day)
+        floor = {k: {"cap": listing_risk.cap_floor(day, k == "kospi") / 1e8, "pct": round(v * 100, 1)} for k, v in share.items()}
+        gm = {**m, "guard": past}
         periods = seasonality.period(dates, S.reb_days(dates, "M")[0])
         for b, *_ in BANDS:
             comparisons = {}
             for red in (False, True):
-                regular_rows, paired_rows = run_grid(m, F, b, red)
+                regular_rows, paired_rows = run_grid(gm, F, b, red)
                 rows.extend(regular_rows)
                 comparisons.update(paired_rows)
             seasonality.save_band(OUT.parent / "seasonality", b, periods, comparisons)
         months = finish(rows)
-        save_law(m, F)
     qi = S.reb_days(dates, "Q")[-1]
     snap_q, snap_now = {"lists": {}, "stocks": {}}, {"lists": {}, "stocks": {}}
     for b, *_ in BANDS:                       # 시총 구간마다 전략별 목록, 종목 정보는 합침
@@ -321,7 +299,7 @@ def main():
         "desc": {str(s): DESC[s] for s in ORDER} | {"99": "1~7번 전략에 돈을 7등분해 각자 굴림(서로 재조정 없음)"},
         "order": ORDER[:7] + [99] + ORDER[7:],
         "bands": [{"k": b, "l": l, "d": f"시가총액 하위 {lo*100:.0f}~{hi*100:.0f}%" if b != "A" else "거래 가능한 보통주 전체"} for b, l, lo, hi in BANDS],
-        "grid": rows, "months": months, "grid_asof": grid_asof,
+        "floor": floor, "grid": rows, "months": months, "grid_asof": grid_asof,
         "q": snap_q, "now": snap_now, "next": nxt, "next_basis": QMONTH.get(int(nxt[5:7])) if nxt else None, "next_fin": next_fin(nxt),
         "alerted": old.get("alerted"),
     }

@@ -66,5 +66,17 @@ class ListingRiskTest(unittest.TestCase):
             self.assertEqual(row.tolist(), [2, 2] + [0] * 8)
 
 
+    def test_floor_applies_even_when_red_included(self):
+        from unittest import mock
+        from backtest import smallcap_app as A
+        idx = pd.Index(["d0", "d1"])
+        m = {"codes": CODES, "alive": pd.DataFrame(True, index=idx, columns=CODES),
+             "listing_state": np.array([[0, 0, 0], [4, 0, 0]]), "guard": np.array([[0, 0, 0], [0, 2, 0]])}
+        X = pd.DataFrame({"cap": [1., 2., 3.]}, index=CODES)
+        with mock.patch.object(A.S, "factors", return_value=X), mock.patch.object(A.S, "score", lambda x, s: x["cap"]):
+            got = {red: A.rank_days(m, None, [0], [1], red)[1, 0][0] for red in (False, True)}
+        self.assertEqual(got, {False: [CODES[0], CODES[2]], True: [CODES[2]]})
+
+
 if __name__ == "__main__":
     unittest.main()
