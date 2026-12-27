@@ -379,7 +379,7 @@ def reb_days(dates, freq):
     return idx
 
 
-def simulate(m, F, strat, freq, n, cost=True, *, close_tp=0, targets=None, red=False,
+def simulate(m, F, strat, freq, n, cost=True, *, close_tp=0, close_sl=0, targets=None, red=False,
              rebalance_days=None, stop=None, winter=False):
     dates = m["dates"]
     rd = reb_days(dates, freq) if rebalance_days is None else rebalance_days
@@ -491,7 +491,7 @@ def simulate(m, F, strat, freq, n, cost=True, *, close_tp=0, targets=None, red=F
                 if new > 0:
                     if c not in w:
                         g[c] = 1.0
-                    elif close_tp and delta > 0:
+                    elif (close_tp or close_sl) and delta > 0:
                         g[c] = new / (cur / g[c] + delta)
                     w[c] = new
                 else:
@@ -578,6 +578,8 @@ def simulate(m, F, strat, freq, n, cost=True, *, close_tp=0, targets=None, red=F
                     g[c] *= 1 + x
                     if close_tp and not np.isnan(intra[i, k]) and g[c] >= 1 + close_tp - 1e-12:
                         pending_exit.add(c)
+                    if close_sl and not np.isnan(intra[i, k]) and g[c] <= 1 - close_sl + 1e-12:
+                        pending_exit.add(c)      # 종가 손절: 익절과 같이 다음 거래 가능한 시가에 매도
         for c in list(watch):
             k = col[c]
             if alive[i, k] and not np.isnan(intra[i, k]):

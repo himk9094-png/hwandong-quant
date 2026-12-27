@@ -3,6 +3,7 @@
   python -m backtest.smallcap_app             # 전략 그리드 백테스트 + 지금 종목 목록 → docs/smallcap.json
   python -m backtest.smallcap_app --no-grid   # 그리드는 지난 결과 그대로, 종목 목록만 갱신
   python -m backtest.smallcap_app --no-alert  # 알림 안 보냄
+  python -m backtest.smallcap_app --stops-only  # 손절 그리드(docs/stoploss/)만 다시 계산
 
 store/ (data 브랜치)의 KRX 일별 시세·DART 재무·공시가 있어야 한다(collect 작업이 매일 밤 채움).
 """
@@ -12,6 +13,7 @@ import argparse
 import datetime as dt
 import glob
 import json
+import multiprocessing as mp
 import os
 import time
 
@@ -27,6 +29,7 @@ ORDER = [3, 2, 5, 4, 6, 7, 1, 12, 0]          # 화면 순서(이름 있는 7개
 COMBO = [1, 2, 3, 4, 5, 6, 7]                 # 7전략 동일비중
 FREQS, NS, RISKS = ["Q", "M", "W"], [10, 20, 30], [0, 1]
 TAKE_PROFITS = (0, 5, 10, 15, 20, 30)
+STOP_LOSSES = (5, 10, 15, 20, 30)             # 종가 손절(소형주·🔴 빼기만). docs/stoploss/<손절>.json, 화면에서 고를 때만 받음
 TOPN = 30
 DESC = {
     0: "시가총액 가장 작은 순(재무 안 봄) — 비교 기준",
@@ -111,20 +114,22 @@ def run_grid(m, F, b: str, red=False):
     return rows, comparisons
 
 
-def run_threshold(m, F, b, strats, freqs, ns, risks, rankings, tp, red, ordinary, winter, periods, comparisons):
+def run_threshold(m, F, b, strats, freqs, ns, risks, rankings, tp, red, ordinary, winter, periods, comparisons, sl=0):
+    """winter=None이면 계절성 비교는 건너뛴다(손절 그리드)."""
     rows, curves, winter_curves = [], {}, {}
     for s in strats:
         for f in freqs:
             for n in ns:
                 for rk in risks:
                     targets = {i: ranks[s] for (i, risk), ranks in rankings.items() if risk == rk}
-                    params = dict(close_tp=tp / 100, targets=targets, red=red)
+                    params = dict(close_tp=tp / 100, close_sl=sl / 100, targets=targets, red=red)
                     r = S.simulate(m, F, s, f, n, rebalance_days=ordinary[f], **params)
                     e = r.pop("curve")
                     curves[(s, f, n, rk)] = e
-                    w = S.simulate(m, F, s, f, n, rebalance_days=winter[f], winter=True, **params)["curve"]
-                    winter_curves[(s, f, n, rk)] = w
-                    comparisons[f"{f}/{n}/{rk}/{int(red)}/{tp}/{s}"] = seasonality.compare(e, w, periods)
+                    if winter is not None:
+                        w = S.simulate(m, F, s, f, n, rebalance_days=winter[f], winter=True, **params)["curve"]
+                        winter_curves[(s, f, n, rk)] = w
+                        comparisons[f"{f}/{n}/{rk}/{int(red)}/{tp}/{s}"] = seasonality.compare(e, w, periods)
                     rows.append({"b": b, "red": int(red), "tp": tp, "s": s, "f": f, "n": n, "r": rk, "cagr": r1(r["cagr"] * 100), "mdd": r1(r["mdd"] * 100, 0),
                                  "to": r1(r["turnover"]), "cost": r1(r["cost"] * 100), "hold": r1(r["hold"]), "y": r["yearly"], "_e": e})
     S.RISK_FILTER = False
@@ -133,8 +138,9 @@ def run_threshold(m, F, b, strats, freqs, ns, risks, rankings, tp, red, ordinary
         for n in ns:
             for rk in risks:
                 e = pd.concat([curves[(s, f, n, rk)] for s in COMBO], axis=1).ffill().mean(axis=1)
-                w = pd.concat([winter_curves[(s, f, n, rk)] for s in COMBO], axis=1).ffill().mean(axis=1)
-                comparisons[f"{f}/{n}/{rk}/{int(red)}/{tp}/99"] = seasonality.compare(e, w, periods)
+                if winter is not None:
+                    w = pd.concat([winter_curves[(s, f, n, rk)] for s in COMBO], axis=1).ffill().mean(axis=1)
+                    comparisons[f"{f}/{n}/{rk}/{int(red)}/{tp}/99"] = seasonality.compare(e, w, periods)
                 yrs = (e.index[-1] - e.index[0]).days / 365.25
                 ye = e.resample("YE").last()
                 yearly = ye.pct_change()
@@ -145,6 +151,37 @@ def run_threshold(m, F, b, strats, freqs, ns, risks, rankings, tp, red, ordinary
                              "cost": r1(np.mean([x["cost"] for x in sub])), "hold": None,
                              "y": {str(k.year): round(float(v) * 100, 1) for k, v in yearly.items()}, "_e": e})
     return rows
+
+
+_STOP = {}
+
+
+def _stop_job(a):
+    sl, tp = a
+    x = _STOP
+    rows = run_threshold(x["m"], x["F"], "S", x["strats"], x["freqs"], NS, RISKS, x["rankings"], tp, True, x["days"], None, None, None, sl=sl)
+    return sl, rows, finish(rows)
+
+
+def save_stops(m, F):
+    """소형주·🔴 빼기에 종가 손절을 더한 그리드. m['guard']는 백테스트용(rank_guard)이어야 한다."""
+    strats, freqs = band_cfg("S")
+    days = {f: S.reb_days(m["dates"], f) for f in freqs}
+    _STOP.update(m=m, F=F, strats=strats, freqs=freqs, days=days,
+                 rankings=rank_days(m, F, strats, {i for rd in days.values() for i in rd}, True))
+    jobs = [(sl, tp) for sl in STOP_LOSSES for tp in TAKE_PROFITS]
+    with mp.get_context("fork").Pool(min(3, os.cpu_count() or 1)) as pool:     # 데이터는 fork로 공유
+        done = pool.map(_stop_job, jobs, chunksize=1)
+    out = OUT.parent / "stoploss"
+    out.mkdir(exist_ok=True)
+    for sl in STOP_LOSSES:
+        part = [x for x in done if x[0] == sl]
+        if any(x[2] != part[0][2] for x in part):
+            raise ValueError("손절 그리드의 월 목록이 서로 다릅니다.")
+        (out / f"{sl}.json").write_text(json.dumps({"asof": ymd(m["dates"][-1]), "sl": sl, "months": part[0][2],
+                                                    "grid": [r for x in part for r in x[1]]}, ensure_ascii=False, separators=(",", ":")))
+    _STOP.clear()
+    log(f"손절 그리드 저장 {len(jobs)}묶음")
 
 
 def finish(rows):
@@ -240,6 +277,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-grid", action="store_true")
     ap.add_argument("--no-alert", action="store_true")
+    ap.add_argument("--stops-only", action="store_true", help="docs/stoploss/만 다시 계산")
     ap.add_argument("--slip", type=float, default=0.005)
     a = ap.parse_args()
     t = time.time()
@@ -256,6 +294,8 @@ def main():
     dates = m["dates"]
     last = len(dates) - 1
     log(f"시세 {len(dates)}일 · 마지막 {dates[-1]} ({time.time() - t:.0f}초)")
+    if a.stops_only:
+        return save_stops({**m, "guard": listing_risk.rank_guard(m, C.today_kst().strftime("%Y%m%d"))[0]}, F)
     old = json.loads(OUT.read_text()) if OUT.exists() else {}
     if a.no_grid and any(r.get("red") for r in old.get("grid", [])):
         rows, months = old["grid"], old["months"]
@@ -278,6 +318,7 @@ def main():
                 comparisons.update(paired_rows)
             seasonality.save_band(OUT.parent / "seasonality", b, periods, comparisons)
         months = finish(rows)
+        save_stops(gm, F)
     qi = S.reb_days(dates, "Q")[-1]
     snap_q, snap_now = {"lists": {}, "stocks": {}}, {"lists": {}, "stocks": {}}
     for b, *_ in BANDS:                       # 시총 구간마다 전략별 목록, 종목 정보는 합침
@@ -299,7 +340,7 @@ def main():
         "desc": {str(s): DESC[s] for s in ORDER} | {"99": "1~7번 전략에 돈을 7등분해 각자 굴림(서로 재조정 없음)"},
         "order": ORDER[:7] + [99] + ORDER[7:],
         "bands": [{"k": b, "l": l, "d": f"시가총액 하위 {lo*100:.0f}~{hi*100:.0f}%" if b != "A" else "거래 가능한 보통주 전체"} for b, l, lo, hi in BANDS],
-        "floor": floor, "grid": rows, "months": months, "grid_asof": grid_asof,
+        "floor": floor, "stops": list(STOP_LOSSES), "grid": rows, "months": months, "grid_asof": grid_asof,
         "q": snap_q, "now": snap_now, "next": nxt, "next_basis": QMONTH.get(int(nxt[5:7])) if nxt else None, "next_fin": next_fin(nxt),
         "alerted": old.get("alerted"),
     }

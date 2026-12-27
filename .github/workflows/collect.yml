@@ -77,7 +77,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if python -u -m backtest.smallcap_app; then
-            git add docs/smallcap.json docs/seasonality
+            git add docs/smallcap.json docs/seasonality docs/stoploss
           else
             echo "::warning::팩터·계절성 계산 실패, 이전 결과 유지"
           fi

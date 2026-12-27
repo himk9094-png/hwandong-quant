@@ -41,6 +41,23 @@ class FactorSeasonalityTest(unittest.TestCase):
             self.assertAlmostEqual(sim["curve"].iloc[3], after)
             self.assertAlmostEqual(sim["curve"].iloc[-1], after)
 
+    def test_close_stop_sells_at_next_tradable_open_and_waits_in_cash(self):
+        dates = ["20200103", "20200106", "20200107", "20200108", "20200109"]
+        def frame(values):
+            return pd.DataFrame({"A": values}, index=dates)
+        m = dict(dates=dates, codes=["A"], alive=frame([True]*5), ret=frame([0.]*5),
+                 gap=frame([0., 0., np.nan, -.05, 0.]), intra=frame([-.09, -.02, np.nan, .5, .5]),
+                 tradable=np.array([[True], [True], [False], [True], [True]]),
+                 listing_state=np.zeros((5, 1), dtype=bool), hro=None)
+        run = lambda sl: S.simulate(m, {}, 0, "M", 1, red=True, rebalance_days=[0], close_sl=sl, targets={0:["A"]})["curve"]
+        cost = S.COMM + S.SLIP
+        held = .91 * .98 / (1+cost)                       # 첫날 -9%는 그대로, 둘째 날 종가에 -10% 아래 → 정지 → 재개 시가 매도
+        sold = held * .95 * (1-cost-S.sell_tax("20200108"))
+        self.assertAlmostEqual(run(.1).iloc[1], held)
+        self.assertAlmostEqual(run(.1).iloc[3], sold)
+        self.assertAlmostEqual(run(.1).iloc[-1], sold)
+        self.assertGreater(run(.3).iloc[-1], sold)        # -30%에는 안 걸려 계속 보유
+
     def test_partial_seasons_affect_full_cagr_but_do_not_vote(self):
         dates = pd.bdate_range("2016-04-01", "2018-12-03")
         periods = G.period(dates.strftime("%Y%m%d").tolist(), 0)
