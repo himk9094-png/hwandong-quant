@@ -76,7 +76,7 @@ function render(L){
     if(!err)data().then(function(){Q.render()}).catch(function(){Q.render()});return}
   if(cur)return renderOne(L);
   var d=el("p","desc");d.innerHTML="BTC·ETH·SOL·XRP 일봉(한국시간 오전 9시 마감) + 무료 온체인 데이터(Coin Metrics). <b>4시간마다 자동 갱신</b>되고 새 신호는 ntfy로 옵니다. XRP는 보유하지 않는 <b>백테스트용</b>.";L.appendChild(d);
-  regimeCard(L);coinTable(L);compare(L);ut4h(L);mine(L);alerts(L);
+  regimeCard(L);coinTable(L);ethls(L);compare(L);ut4h(L);mine(L);alerts(L);
   sec(L,"주의");
   ["비트코인 큰 사이클이 2014년 이후 3번뿐이라 백테스트는 통계적으로 약합니다. 좋게 나와도 확신하지 마세요.",
    "온체인 기준 기간(4년)은 2년 기준이 백테스트에서 실패한 걸 보고 바꾼 값입니다. 반감기 주기라는 근거는 있지만 과최적화 위험이 있습니다.",
@@ -155,6 +155,26 @@ function ut4h(L){
     tr.appendChild(td2(p0(h.cagr),"MDD "+p0(h.mdd),cls(h.cagr)));t.appendChild(tr)});
   L.appendChild(wrap(t));
   L.appendChild(el("p","desc",(opt.lev?"2배 ETF 근사 · ":"현물 · ")+"UT Bot 매수 신호에 사고 매도 신호에 파는 것만 반복(매매비용 편도 0.15%). 매매가 잦으면 비용만으로 연 수십 %가 깎입니다. 트레이딩뷰 UT Bot 설정값(Key·ATR)이 다르면 결과도 다릅니다."));
+}
+function ethls(L){                    // 이더 롱·숏 모의투자(coin/ethls.mjs가 계산)
+  var E=J&&J.els;if(!E)return;
+  var k=function(ms){return new Date(ms+9*36e5).toISOString().slice(5,16).replace("T"," ")},sd=function(d){return d>0?"롱":"숏"},won=function(v){return Math.round(v*1000).toLocaleString("en-US")+"만원"};
+  sec(L,"이더 롱·숏 모의투자");
+  var d=el("p","desc");d.innerHTML="<b>실제 주문은 없습니다.</b> 계좌마다 1,000만원으로 "+k(E.start)+"에 시작. 4시간봉 종가가 20일 신고가를 넘으면 롱, 신저가를 깨면 숏. 첫 투입은 25%, 25%씩 모두 4번까지 나눠 넣습니다. 평균단가보다 5% 불리하거나 10일 반대쪽 끝을 넘으면 모두 청산합니다.";L.appendChild(d);
+  var t=table(["계좌","평가액","지금","최대낙폭","백테스트"]);t.className="scrollt";
+  E.acc.forEach(function(a){var r=(a.v-1)*100,tr=el("tr");tr.appendChild(td2(a.name+" "+a.lev+"배",a.id==="up"?"3% 유리할 때마다":"1% 불리할 때마다"));
+    tr.appendChild(td2(won(a.v),F.sp(r),""));tr.lastChild.lastChild.className="small "+cls(r);
+    tr.appendChild(a.liq?td2("강제청산","종료","dn"):a.d?td2(sd(a.d)+" "+a.n*25+"%","평균 "+usd(a.avg),a.d>0?"up":"dn"):td2("현금","신호 대기"));
+    tr.appendChild(td2(p0(a.mdd*100),a.closed?a.closed+"번 중 "+a.wins+"승":"끝난 매매 없음"));
+    tr.appendChild(td2("연 "+p0(a.bt.cagr),"낙폭 "+p0(a.bt.mdd)));t.appendChild(tr)});
+  L.appendChild(wrap(t));
+  var on=E.acc.some(function(a){return a.d}),v=E.lv,c=el("div","card"),tx=["지금 "+usd(E.px)+" · "+k(E.last)+" 마감 봉 기준","롱 시작: 종가가 "+usd(v.hi)+" 위 · 숏 시작: "+usd(v.lo)+" 아래"];
+  if(on)E.acc.filter(function(a){return a.d&&a.lev===1}).forEach(function(a){var s=a.avg*(1-a.d*.05),x=a.d>0?v.xlo:v.xhi,near=a.d>0?Math.max(s,x):Math.min(s,x);tx.push(a.name+": 종가가 "+usd(near)+(a.d>0?" 아래":" 위")+"면 청산"+(a.n<4?" · "+usd(a.last*(1+a.d*a.gap))+"에서 "+(a.n+1)+"차 추가":""))});
+  tx.forEach(function(x,i){c.appendChild(el("div",i?"":"small",x))});c.style.fontSize="13px";L.appendChild(c);
+  var ev=[];E.acc.forEach(function(a){if(a.lev===1)a.ev.forEach(function(e){ev.push({n:a.name,e:e})})});ev.sort(function(a,b){return b.e.T-a.e.T});
+  if(ev.length){var t2=table(["시각","방식","매매","가격"]);ev.slice(0,10).forEach(function(z){var e=z.e,tr=el("tr");tr.appendChild(td2(k(e.T+1)));tr.appendChild(td2(z.n));
+    tr.appendChild(td2(sd(e.d)+(e.a==="open"?" 진입":e.a==="add"?" "+e.n+"차 추가":" 청산"),e.r!=null?"1배 "+F.sp(e.r*100):"",e.r!=null?cls(e.r):""));tr.appendChild(td2(usd(e.px)));t2.appendChild(tr)});L.appendChild(wrap(t2))}
+  L.appendChild(el("p","desc","백테스트는 2018년부터의 연수익과 최대낙폭입니다. 바이낸스 현물 시세로 계산하고, 비용 편도 0.07%와 롱 펀딩비(8시간 0.01%)를 뺐습니다. 실제 선물은 펀딩비와 체결가가 다릅니다."));
 }
 function mine(L){
   sec(L,"내 조합 전략");
