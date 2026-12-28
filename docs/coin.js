@@ -1,5 +1,5 @@
 /* 코인 탭: 온체인 국면 · 코인 현황 · 전략 비교 · 4시간봉 UT Bot · 내 조합 전략
-   데이터: coinhist.json(일봉·온체인), coin.json(4시간봉 상태·알림 기록) — 둘 다 GitHub Actions가 4시간마다 갱신 */
+   데이터: coinhist.json(일봉·온체인), coin.json(4시간봉 상태·알림 기록) — 둘 다 GitHub Actions가 2시간마다 갱신 */
 (function(){
 "use strict";
 var Q=window.HQ,el=Q.el,cls=Q.cls,F=Q.F,CE=window.CE;
@@ -75,8 +75,8 @@ function render(L){
   if(!X){L.appendChild(el("div","empty",err?"코인 데이터를 불러오지 못했습니다 ("+err.message+"). 코인 작업(coin)이 한 번 돌아야 생깁니다.":"불러오는 중…"));
     if(!err)data().then(function(){Q.render()}).catch(function(){Q.render()});return}
   if(cur)return renderOne(L);
-  var d=el("p","desc");d.innerHTML="BTC·ETH·SOL·XRP 일봉(한국시간 오전 9시 마감) + 무료 온체인 데이터(Coin Metrics). <b>4시간마다 자동 갱신</b>되고 새 신호는 ntfy로 옵니다. XRP는 보유하지 않는 <b>백테스트용</b>.";L.appendChild(d);
-  regimeCard(L);coinTable(L);ethls(L);compare(L);ut4h(L);mine(L);alerts(L);
+  var d=el("p","desc");d.innerHTML="BTC·ETH·SOL·XRP 일봉(한국시간 오전 9시 마감) + 무료 온체인 데이터(Coin Metrics). <b>2시간마다 자동 갱신</b>되고 새 신호는 ntfy로 옵니다. XRP는 보유하지 않는 <b>백테스트용</b>.";L.appendChild(d);
+  regimeCard(L);coinTable(L);paper(L);compare(L);ut4h(L);mine(L);alerts(L);
   sec(L,"주의");
   ["비트코인 큰 사이클이 2014년 이후 3번뿐이라 백테스트는 통계적으로 약합니다. 좋게 나와도 확신하지 마세요.",
    "온체인 기준 기간(4년)은 2년 기준이 백테스트에서 실패한 걸 보고 바꾼 값입니다. 반감기 주기라는 근거는 있지만 과최적화 위험이 있습니다.",
@@ -156,25 +156,32 @@ function ut4h(L){
   L.appendChild(wrap(t));
   L.appendChild(el("p","desc",(opt.lev?"2배 ETF 근사 · ":"현물 · ")+"UT Bot 매수 신호에 사고 매도 신호에 파는 것만 반복(매매비용 편도 0.15%). 매매가 잦으면 비용만으로 연 수십 %가 깎입니다. 트레이딩뷰 UT Bot 설정값(Key·ATR)이 다르면 결과도 다릅니다."));
 }
-function ethls(L){                    // 이더 롱·숏 모의투자(coin/ethls.mjs가 계산)
-  var E=J&&J.els;if(!E)return;
+function paper(L){                    // 코인 모의투자(coin/paper.mjs가 계산)
+  var E=J&&J.paper;if(!E)return;
   var k=function(ms){return new Date(ms+9*36e5).toISOString().slice(5,16).replace("T"," ")},sd=function(d){return d>0?"롱":"숏"},won=function(v){return Math.round(v*1000).toLocaleString("en-US")+"만원"};
-  sec(L,"이더 롱·숏 모의투자");
-  var d=el("p","desc");d.innerHTML="<b>실제 주문은 없습니다.</b> 계좌마다 1,000만원으로 "+k(E.start)+"에 시작. 4시간봉 종가가 20일 신고가를 넘으면 롱, 신저가를 깨면 숏. 첫 투입은 25%, 25%씩 모두 4번까지 나눠 넣습니다. 평균단가보다 5% 불리하거나 10일 반대쪽 끝을 넘으면 모두 청산합니다.";L.appendChild(d);
+  var pu=function(v){return v>=1000?usd(v):"$"+v.toFixed(v>=100?1:2)};
+  sec(L,"코인 모의투자");
+  var d=el("p","desc");d.innerHTML="<b>실제 주문은 없습니다.</b> 계좌마다 1,000만원으로 12-28에 시작. 첫 투입은 25%, 마지막 매수가보다 3% 유리해질 때마다 25%씩 모두 4번까지 나눠 넣습니다. <b>UT</b>는 매도 신호에 모두 청산(롱·숏은 바로 숏), <b>cis</b>는 20일 신고가에 롱·신저가에 숏이고 평균단가보다 5% 불리하거나 10일 반대쪽 끝을 넘으면 청산합니다.";L.appendChild(d);
   var t=table(["계좌","평가액","지금","최대낙폭","백테스트"]);t.className="scrollt";
-  E.acc.forEach(function(a){var r=(a.v-1)*100,tr=el("tr");tr.appendChild(td2(a.name+" "+a.lev+"배",a.id==="up"?"3% 유리할 때마다":"1% 불리할 때마다"));
+  E.acc.forEach(function(a){var r=(a.v-1)*100,tr=el("tr");tr.appendChild(td2(a.name,a.sub));
     tr.appendChild(td2(won(a.v),F.sp(r),""));tr.lastChild.lastChild.className="small "+cls(r);
-    tr.appendChild(a.liq?td2("강제청산","종료","dn"):a.d?td2(sd(a.d)+" "+a.n*25+"%","평균 "+usd(a.avg),a.d>0?"up":"dn"):td2("현금","신호 대기"));
+    tr.appendChild(a.liq?td2("강제청산","종료","dn"):a.d?td2(sd(a.d)+" "+a.n*25+"%","평균 "+pu(a.avg),a.d>0?"up":"dn"):td2("현금","신호 대기"));
     tr.appendChild(td2(p0(a.mdd*100),a.closed?a.closed+"번 중 "+a.wins+"승":"끝난 매매 없음"));
     tr.appendChild(td2("연 "+p0(a.bt.cagr),"낙폭 "+p0(a.bt.mdd)));t.appendChild(tr)});
   L.appendChild(wrap(t));
-  var on=E.acc.some(function(a){return a.d}),v=E.lv,c=el("div","card"),tx=["지금 "+usd(E.px)+" · "+k(E.last)+" 마감 봉 기준","롱 시작: 종가가 "+usd(v.hi)+" 위 · 숏 시작: "+usd(v.lo)+" 아래"];
-  if(on)E.acc.filter(function(a){return a.d&&a.lev===1}).forEach(function(a){var s=a.avg*(1-a.d*.05),x=a.d>0?v.xlo:v.xhi,near=a.d>0?Math.max(s,x):Math.min(s,x);tx.push(a.name+": 종가가 "+usd(near)+(a.d>0?" 아래":" 위")+"면 청산"+(a.n<4?" · "+usd(a.last*(1+a.d*a.gap))+"에서 "+(a.n+1)+"차 추가":""))});
-  tx.forEach(function(x,i){c.appendChild(el("div",i?"":"small",x))});c.style.fontSize="13px";L.appendChild(c);
-  var ev=[];E.acc.forEach(function(a){if(a.lev===1)a.ev.forEach(function(e){ev.push({n:a.name,e:e})})});ev.sort(function(a,b){return b.e.T-a.e.T});
-  if(ev.length){var t2=table(["시각","방식","매매","가격"]);ev.slice(0,10).forEach(function(z){var e=z.e,tr=el("tr");tr.appendChild(td2(k(e.T+1)));tr.appendChild(td2(z.n));
-    tr.appendChild(td2(sd(e.d)+(e.a==="open"?" 진입":e.a==="add"?" "+e.n+"차 추가":" 청산"),e.r!=null?"1배 "+F.sp(e.r*100):"",e.r!=null?cls(e.r):""));tr.appendChild(td2(usd(e.px)));t2.appendChild(tr)});L.appendChild(wrap(t2))}
-  L.appendChild(el("p","desc","백테스트는 2018년부터의 연수익과 최대낙폭입니다. 바이낸스 현물 시세로 계산하고, 비용 편도 0.07%와 롱 펀딩비(8시간 0.01%)를 뺐습니다. 실제 선물은 펀딩비와 체결가가 다릅니다."));
+  var c=el("div","card");c.style.fontSize="13px";
+  E.acc.forEach(function(a,i){if(a.liq)return;var v=a.lv,x;
+    if(a.kind==="ut"){var up=v.sig===1;
+      x=a.d?"종가가 "+pu(v.stop)+(a.d>0?" 아래":" 위")+"면 "+(a.longOnly?"청산":a.d>0?"숏으로 전환":"롱으로 전환"):up?"매수 신호 중 · 다음 2시간봉 마감에 25% 진입":"종가가 "+pu(v.stop)+" 위면 롱"}
+    else if(a.d){var s=a.avg*(1-a.d*.05),y=a.d>0?v.xlo:v.xhi;x="종가가 "+pu(a.d>0?Math.max(s,y):Math.min(s,y))+(a.d>0?" 아래":" 위")+"면 청산"}
+    else x="종가가 "+pu(v.hi)+" 위면 롱 · "+pu(v.lo)+" 아래면 숏";
+    if(a.d&&a.n<4)x+=" · "+pu(a.last*(1+a.d*.03))+"에서 "+(a.n+1)+"차 추가";
+    var w=el("div");if(i)w.style.marginTop="8px";w.appendChild(el("div","small",a.name+" · 지금 "+pu(E.px[a.g])+" ("+k(E.last[a.g])+" 마감)"));w.appendChild(el("div",null,x));c.appendChild(w)});
+  L.appendChild(c);
+  var ev=[];E.acc.forEach(function(a){a.ev.forEach(function(e){ev.push({n:a.name,e:e})})});ev.sort(function(a,b){return b.e.T-a.e.T});
+  if(ev.length){var t2=table(["시각","계좌","매매","가격"]);ev.slice(0,12).forEach(function(z){var e=z.e,tr=el("tr");tr.appendChild(td2(k(e.T+1)));tr.appendChild(td2(z.n));
+    tr.appendChild(td2(sd(e.d)+(e.a==="open"?" 진입":e.a==="add"?" "+e.n+"차 추가":" 청산"),e.r!=null?F.sp(e.r*100):"",e.r!=null?cls(e.r):""));tr.appendChild(td2(pu(e.px)));t2.appendChild(tr)});L.appendChild(wrap(t2))}
+  L.appendChild(el("p","desc","백테스트는 이더 2018년, 솔라나 2020년 9월부터의 연수익과 최대낙폭입니다. 과거에 잘 맞은 설정이라 앞으로는 이보다 낮게 봐야 합니다. 바이낸스 현물 시세로 계산하고, 비용 편도 0.07%와 롱 펀딩비(8시간 0.01%)를 뺐습니다."));
 }
 function mine(L){
   sec(L,"내 조합 전략");

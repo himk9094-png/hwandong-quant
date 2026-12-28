@@ -6,6 +6,12 @@
   "alert_presets": ["mr_oc", "mr"],
   "alert_coins": ["BTC", "ETH", "SOL"],
   "backtest_only": ["XRP"],
-  "eth_ls_start": "2026-12-28T04:00:00Z",
+  "paper": [
+    {"id": "eth_ut_l", "sym": "ETH", "tf": "2h", "name": "이더 UT 롱만", "sub": "2시간봉·키값 11", "kind": "ut", "key": 11, "longOnly": true, "lev": 1, "start": "2026-12-28T06:00:00Z", "bt": "2018-01-01T00:00:00Z"},
+    {"id": "eth_ut_ls", "sym": "ETH", "tf": "2h", "name": "이더 UT 롱·숏", "sub": "2시간봉·키값 11", "kind": "ut", "key": 11, "lev": 1, "start": "2026-12-28T06:00:00Z", "bt": "2018-01-01T00:00:00Z"},
+    {"id": "sol_ut_l", "sym": "SOL", "tf": "2h", "name": "솔라나 UT 롱만", "sub": "2시간봉·키값 11", "kind": "ut", "key": 11, "longOnly": true, "lev": 1, "start": "2026-12-28T06:00:00Z", "bt": "2020-09-01T00:00:00Z"},
+    {"id": "eth_cis_1", "sym": "ETH", "tf": "4h", "name": "이더 cis 1배", "sub": "4시간봉·롱숏", "kind": "cis", "lev": 1, "start": "2026-12-28T04:00:00Z", "bt": "2018-01-01T00:00:00Z"},
+    {"id": "eth_cis_2", "sym": "ETH", "tf": "4h", "name": "이더 cis 2배", "sub": "4시간봉·롱숏", "kind": "cis", "lev": 2, "start": "2026-12-28T04:00:00Z", "bt": "2018-01-01T00:00:00Z"}
+  ],
   "site": "https://himk9094-png.github.io/hwandong-quant/"
 }

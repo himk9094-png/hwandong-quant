@@ -1,4 +1,4 @@
-// 코인 탭 데이터 생성 + ntfy 알림 (GitHub Actions에서 4시간마다 실행)
+// 코인 탭 데이터 생성 + ntfy 알림 (GitHub Actions에서 2시간마다 실행)
 //   node coin/build.mjs [이전 coin.json 경로]     → docs/coinhist.json, docs/coin.json 생성, 새 신호만 알림
 //   node coin/build.mjs --fail <실행기록 URL>      → 실패 알림
 //   NTFY_DRY=1 이면 알림을 보내지 않고 화면에만 출력
@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { build as buildEls, lines as elsLines } from "./ethls.mjs";
+import { build as buildPaper, lines as paperLines, intro as paperIntro } from "./paper.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CE = createRequire(import.meta.url)(path.join(ROOT, "docs/coin-engine.js"));
@@ -173,9 +173,14 @@ for (const s of CE.COINS) {
   console.log(`  ${s} ${k.length}봉 · UT ${u.pos[L] === 1 ? "매수" : "매도"} 중 (${ut4h[s].since}~)`);
 }
 
-// 이더 롱·숏 모의투자(1배·2배 × 불타기·물타기). 실제 주문 없음
-const els = buildEls(B4.ETH, Date.parse(CFG.eth_ls_start), BT4H_FROM);
-for (const a of els.acc) console.log(`  ETH 모의 ${a.name} ${a.lev}배: ${((a.v - 1) * 100).toFixed(1)}% · ${a.d ? (a.d > 0 ? "롱" : "숏") + " " + a.n + "차" : "현금"}`);
+// 코인 모의투자(coin/config.json paper). 실제 주문 없음
+const PB = {};
+for (const a of CFG.paper) {
+  const g = `${a.sym}-${a.tf}`;
+  PB[g] ??= a.tf === "4h" ? B4[a.sym] : await klines(SYM[a.sym], a.tf, Date.UTC(2017, 11, 1));
+}
+const paper = buildPaper(CFG.paper, PB);
+for (const a of paper.acc) console.log(`  모의 ${a.name}: ${((a.v - 1) * 100).toFixed(1)}% · ${a.d ? (a.d > 0 ? "롱 " : "숏 ") + a.n + "차" : "현금"} · 백테스트 연 ${a.bt.cagr.toFixed(1)}% ${a.bt.mdd.toFixed(0)}%`);
 
 // ---------------------------------------------------------------- 저장 (일봉·온체인·4시간봉 UT 상태)
 function pack(a) {
@@ -285,26 +290,27 @@ if (prev && events.length) {
   await send(`환동퀀트 코인 · 새 신호 ${events.length}건`, lines.join("\n"), { click, tags: ["coin"], priority: Math.max(...events.map(e => e.pri)) });
   alerts.unshift({ t: kst(Date.now()), title: `새 신호 ${events.length}건`, lines });
 } else console.log("새 신호 없음");
-const elsPrev = prev?.state?.els;
-if (elsPrev == null && prev) {
-  const l = ["첫 투입 25%, 이더 4시간봉 · 실제 주문은 없습니다.", `롱 시작: 종가가 ${usd(els.lv.hi)} 위`, `숏 시작: 종가가 ${usd(els.lv.lo)} 아래`, "사고팔 때만 알려드립니다."];
-  await send("이더 롱·숏 모의투자 시작", l.join("\n"), { click, tags: ["test_tube"] });
-  alerts.unshift({ t: kst(Date.now()), title: "이더 롱·숏 모의투자 시작", lines: l });
-} else if (elsPrev != null) {
-  const l = elsLines(els, elsPrev);
+const ids = CFG.paper.map(a => a.id).join(), pp = prev?.state?.paper;
+if (prev && pp?.ids !== ids) {                 // 계좌 구성이 바뀐 첫 실행
+  const l = ["실제 주문은 없습니다. 첫 투입 25%, 3% 유리할 때마다 25%씩 추가합니다.", ...paperIntro(paper), "사고팔 때만 알려드립니다."];
+  await send(`코인 모의투자 계좌 ${paper.acc.length}개`, l.join("\n"), { click, tags: ["test_tube"] });
+  alerts.unshift({ t: kst(Date.now()), title: `코인 모의투자 계좌 ${paper.acc.length}개`, lines: l });
+}
+{
+  const l = paperLines(paper, pp?.last);
   if (l.length) {
-    await send("이더 모의투자 (실제 주문 아님)", l.join("\n"), { click, tags: ["test_tube"], priority: 4 });
-    alerts.unshift({ t: kst(Date.now()), title: "이더 모의투자", lines: l });
+    await send("코인 모의투자 (실제 주문 아님)", l.join("\n"), { click, tags: ["test_tube"], priority: 4 });
+    alerts.unshift({ t: kst(Date.now()), title: "코인 모의투자", lines: l });
   }
 }
 
 // ---------------------------------------------------------------- 5) coin.json
 for (const s in ut4h) delete ut4h[s].pos_;
 const out = {
-  v: 1, generated: kst(Date.now()), lastDay, cmLast, ut4h, bt4h, els, alerts: alerts.slice(0, 30),
+  v: 1, generated: kst(Date.now()), lastDay, cmLast, ut4h, bt4h, paper, alerts: alerts.slice(0, 30),
   mine: { h: mine.h, t: mine.t, names: mine.list.map(m => m.name) },
   cfg: { topic: TOPIC, reg: REG, alert_ut4h: CFG.alert_ut4h, alert_presets: CFG.alert_presets, alert_coins: CFG.alert_coins, backtest_only: CFG.backtest_only, start: CFG.start, utbot: CFG.utbot, utbot4h: UT4 },
-  state: { lastDay, regime, ut4h: utState, mine, els: els.last },
+  state: { lastDay, regime, ut4h: utState, mine, paper: { ids, last: paper.last } },
 };
 fs.writeFileSync(path.join(ROOT, "docs/coin.json"), JSON.stringify(out));
 console.log(`coin.json 저장 · 국면 ${regime} (${regimeLine}) · 이벤트 ${events.length}건`);
