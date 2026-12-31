@@ -380,7 +380,8 @@ def reb_days(dates, freq):
 
 
 def simulate(m, F, strat, freq, n, cost=True, *, close_tp=0, close_sl=0, targets=None, red=False,
-             rebalance_days=None, stop=None, winter=False):
+             rebalance_days=None, stop=None, winter=False, trace=None):
+    """trace=[] 를 주면 날마다 (날짜, {종목: (금액, 산 가격 대비 배수)}, 현금)을 쌓는다(모의투자 화면용)."""
     dates = m["dates"]
     rd = reb_days(dates, freq) if rebalance_days is None else rebalance_days
     if not rd:
@@ -592,6 +593,8 @@ def simulate(m, F, strat, freq, n, cost=True, *, close_tp=0, close_sl=0, targets
         eq.append(cash + sum(w.values()))
         inv.append(sum(w.values()) / max(eq[-1], 1e-12))
         nhold.append(len(w))
+        if trace is not None:
+            trace.append((d, {c: (w[c], g.get(c, 1.0)) for c in w}, cash))
     e = pd.Series(eq, index=pd.to_datetime(dates[start:stop]))
     yrs = (e.index[-1] - e.index[0]).days / 365.25
     cagr = e.iloc[-1] ** (1 / yrs) - 1
