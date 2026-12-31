@@ -14,12 +14,11 @@ function draw(L){
   var both=J.acc[0],G=both.log,on=!!J.start;
   L.appendChild(el("div","sec",J.name+" 낮밤 모의투자"));
   var d=el("p","desc");d.innerHTML="<b>실제 주문은 없습니다.</b> 계좌마다 "+won(1)+"으로 "+(on?dd(J.start)+"에 시작했습니다.":"새해 첫 거래일 시가부터 시작합니다.")+"<br><b>낮</b>: 간밤 S&amp;P500이 0.5% 넘게 내렸으면 시가에 사서 종가에 팝니다.<br><b>밤</b>: 금요일만 빼고 종가에 사서 다음 거래일 시가에 팝니다.";L.appendChild(d);
-  var t=table(["계좌","평가액","지금","최대낙폭","백테스트"]);
+  var t=table(["계좌","평가액","최대낙폭","백테스트"]);
   J.acc.forEach(function(a){var r=el("tr");
-    r.appendChild(td(a.name,a.sub));r.appendChild(td(won(a.v),pc(a.v-1),"",cls(a.v-1)));
-    r.appendChild(on?(a.held?td("보유 중","다음 시가까지"):td("현금","신호 대기")):td("시작 전"));
-    r.appendChild(td(pc(a.mdd)));r.appendChild(bt(a.bt));t.appendChild(r)});
-  var h=el("tr");h.appendChild(td("그냥 보유","비교용"));h.appendChild(td(won(J.hold.v),pc(J.hold.v-1),"",cls(J.hold.v-1)));h.appendChild(td(on?"보유 중":"시작 전"));h.appendChild(td("–"));h.appendChild(bt(J.hold.bt));t.appendChild(h);
+    r.appendChild(td(a.name,on?(a.held?"보유 중":"현금"):"시작 전"));r.appendChild(td(won(a.v),pc(a.v-1),"",cls(a.v-1)));
+    r.appendChild(td(on?pc(a.mdd):"–"));r.appendChild(bt(a.bt));t.appendChild(r)});
+  var h=el("tr");h.appendChild(td("그냥 보유","비교용"));h.appendChild(td(won(J.hold.v),pc(J.hold.v-1),"",cls(J.hold.v-1)));h.appendChild(td("–"));h.appendChild(bt(J.hold.bt));t.appendChild(h);
   L.appendChild(wrap(t));
   var w=both.wins,x=[];if(w.night[1])x.push("밤 "+w.night[1]+"번 중 "+w.night[0]+"번 이익");if(w.day[1])x.push("낮 "+w.day[1]+"번 중 "+w.day[0]+"번 이익");
   if(x.length)L.appendChild(el("div","small",x.join(" · ")));
@@ -38,7 +37,7 @@ function draw(L){
 function render(L){
   var Q=window.HQ;
   if(J)return draw(L);
-  if(err)return L.appendChild(Q.el("div","empty","모의투자 데이터를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요."));
+  if(err)return Q.retry(L,"모의투자 결과를 불러오지 못했습니다.",function(){err=false});
   L.appendChild(Q.el("div","empty","불러오는 중…"));
   if(loading)return;loading=true;
   fetch("daynight.json?t="+Date.now()).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(j){J=j}).catch(function(){err=true}).then(function(){loading=false;Q.render()});

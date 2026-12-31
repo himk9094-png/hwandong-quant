@@ -25,6 +25,7 @@ from backtest import smallcap as S
 from backtest import listing_risk, seasonality
 
 OUT = C.ROOT / "docs" / "smallcap.json"
+GRID = C.ROOT / "docs" / "grid"               # 소형주 외 구간의 백테스트(<구간>.json). 앱이 그 구간을 고를 때만 받음
 ORDER = [3, 2, 5, 4, 6, 7, 1, 12, 0]          # 화면 순서(이름 있는 7개 → 비교용 2개)
 COMBO = [1, 2, 3, 4, 5, 6, 7]                 # 7전략 동일비중
 FREQS, NS, RISKS = ["Q", "M", "W"], [10, 20, 30], [0, 1]
@@ -184,6 +185,22 @@ def save_stops(m, F):
     log(f"손절 그리드 저장 {len(jobs)}묶음")
 
 
+def save_bands(rows, asof):
+    """소형주(S)만 본 파일에 두고 나머지 구간은 docs/grid/<구간>.json 으로. 본 파일에 남길 줄을 돌려준다."""
+    GRID.mkdir(exist_ok=True)
+    for b, *_ in BANDS:
+        if b != "S":
+            part = [r for r in rows if r["b"] == b]
+            (GRID / f"{b}.json").write_text(json.dumps({"asof": asof, "grid": part}, ensure_ascii=False, separators=(",", ":")))
+    return [r for r in rows if r["b"] == "S"]
+
+
+def load_bands(have):
+    got = {r["b"] for r in have}
+    fs = [GRID / f"{b}.json" for b, *_ in BANDS if b not in got]
+    return [r for f in fs if f.exists() for r in json.loads(f.read_text())["grid"]]
+
+
 def finish(rows):
     months = sorted({k.strftime("%Y-%m") for r in rows for k in r["_e"].resample("ME").last().index})
     for row in rows:
@@ -298,7 +315,7 @@ def main():
         return save_stops({**m, "guard": listing_risk.rank_guard(m, C.today_kst().strftime("%Y%m%d"))[0]}, F)
     old = json.loads(OUT.read_text()) if OUT.exists() else {}
     if a.no_grid and any(r.get("red") for r in old.get("grid", [])):
-        rows, months = old["grid"], old["months"]
+        rows, months = old["grid"] + load_bands(old["grid"]), old["months"]
         grid_asof = old.get("grid_asof", old["asof"])
         floor = old.get("floor")
     else:
@@ -361,6 +378,7 @@ def main():
                   click=url, tags=["calendar"], priority=4)
         out["alerted"] = key
         log("리밸런싱 알림 보냄")
+    out["grid"] = save_bands(rows, out["grid_asof"])
     OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
     log(f"저장 {OUT} ({OUT.stat().st_size // 1024} KB) · {time.time() - t:.0f}초")
 

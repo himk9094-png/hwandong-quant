@@ -217,5 +217,5 @@ function backup(){
   B.appendChild(rs);
 }
 
-window.HD={render:render,has:has,info:info,btn:btn,edit:edit};
+window.HD={sum:function(){return calc(list())},render:render,has:has,info:info,btn:btn,edit:edit};
 })();

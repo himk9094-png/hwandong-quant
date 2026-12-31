@@ -91,6 +91,8 @@ jobs:
         run: |
           curl -sf "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/coin.json" -o docs/coin.json || echo "코인 데이터 없음"
           curl -sf "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/coinhist.json" -o docs/coinhist.json || echo "코인 데이터 없음"
+      - name: 그사이 올라온 화면 파일 받기 (안 하면 다른 작업이 방금 올린 결과를 옛것으로 덮어씀)
+        run: git fetch -q --depth 1 origin main && git checkout -q FETCH_HEAD -- docs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

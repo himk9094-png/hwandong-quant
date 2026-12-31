@@ -52,7 +52,7 @@ function draw(L){
 function render(L){
   var Q=window.HQ;
   if(J)return draw(L);
-  if(err)return L.appendChild(Q.el("div","empty","모의투자 데이터를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요."));
+  if(err)return Q.retry(L,"모의투자 결과를 불러오지 못했습니다.",function(){err=false});
   L.appendChild(Q.el("div","empty","불러오는 중…"));
   if(loading)return;loading=true;
   fetch("mix50.json?t="+Date.now()).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(j){J=j}).catch(function(){err=true}).then(function(){loading=false;Q.render()});

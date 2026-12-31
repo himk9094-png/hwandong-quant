@@ -5,12 +5,13 @@ var X=window.HQ,el=X.el,num=X.num,cls=X.cls;
 var KEY="hq_small_v1",J=null,loading=false,err=false;
 var takeProfits=[];
 var st={b:"S",f:"Q",n:20,r:1,s:3,v:"now",tp:0,red:1,sl:0};
+var BG={};               // 소형주 외 구간의 결과(grid/<구간>.json), 고를 때 받음
 var SL={},slOn=false;   // 손절별 결과(stoploss/<손절>.json), 고를 때 받음
 try{var sv=JSON.parse(localStorage.getItem(KEY)||"null");if(sv)Object.keys(st).forEach(function(k){if(sv[k]!=null)st[k]=sv[k]})}catch(e){}
 function keep(){try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}}
 var FQ={Q:"분기",M:"매월",W:"매주"};
 function pc(v,sign){return v==null?"–":(sign&&v>0?"+":"")+v.toFixed(1)+"%"}
-function row(s,f,n,r,b){b=b||st.b;var G=slOn?SL[st.sl].grid:J.grid;for(var i=0;i<G.length;i++){var g=G[i];if((g.b||"S")===b&&g.s===s&&g.f===f&&g.n===n&&g.r===r&&(g.red||0)===st.red&&(g.tp||0)===st.tp)return g}return null}
+function row(s,f,n,r,b){b=b||st.b;var G=slOn?SL[st.sl].grid:b==="S"?J.grid:(BG[b]||{}).grid||[];for(var i=0;i<G.length;i++){var g=G[i];if((g.b||"S")===b&&g.s===s&&g.f===f&&g.n===n&&g.r===r&&(g.red||0)===st.red&&(g.tp||0)===st.tp)return g}return null}
 function nm(s){var x=J.names[String(s)]||String(s);return st.b==="S"?x:x.replace(/^소형주 /,"")}
 function band(){var B=J.bands||[{k:"S",l:"소형주",d:"시가총액 하위 0~20%"}];for(var i=0;i<B.length;i++)if(B[i].k===st.b)return B[i];return B[0]}
 function seg(label,opts,key){
@@ -21,7 +22,7 @@ function seg(label,opts,key){
 
 // ---------------------------------------------------------------- 곡선(로그 눈금)
 function chart(lines,labels){
-  var W=600,H=230,pl=44,pr=8,pt=10,pb=26,ns="http://www.w3.org/2000/svg",M=labels||J.months;
+  var W=600,H=250,pl=70,pr=8,pt=12,pb=34,ns="http://www.w3.org/2000/svg",M=labels||J.months;
   var lo=Infinity,hi=-Infinity;
   lines.forEach(function(L){L.c.forEach(function(v){if(v>0){lo=Math.min(lo,v);hi=Math.max(hi,v)}})});
   if(!isFinite(lo))return el("div","small","곡선 없음");
@@ -35,10 +36,10 @@ function chart(lines,labels){
   var svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 "+W+" "+H);svg.setAttribute("class","pfchart");svg.style.height="auto";
   svg.setAttribute("role","img");svg.setAttribute("aria-label","자산 곡선(로그 눈금)");
   function mk(t,at){var e=document.createElementNS(ns,t);Object.keys(at).forEach(function(k){e.setAttribute(k,at[k])});svg.appendChild(e);return e}
-  [0.25,0.5,1,2,4,8,16,32,64,128,256].forEach(function(v){if(v<lo*0.98||v>hi*1.02)return;var y=yy(v);
-    mk("line",{x1:pl,x2:W-pr,y1:y,y2:y,stroke:"#2c3754","stroke-width":1});
-    var t=mk("text",{x:pl-6,y:y+5,"text-anchor":"end","font-size":15,fill:"#8f9ab3"});t.textContent=v+"배"});
-  var lastY="";M.forEach(function(m,i){var y=m.slice(0,4);if(y!==lastY&&(labels||m.slice(5)==="01")&&(+y)%2===0){var t=mk("text",{x:xx(i),y:H-6,"text-anchor":"middle","font-size":15,fill:"#8f9ab3"});t.textContent="'"+y.slice(2)}lastY=y});
+  [0.25,0.5,1,2,4,8,16,32,64,128,256].forEach(function(v){if(v<lo*0.98||v>hi*1.02)return;var y=yy(v);if(v!==1&&(Math.abs(y-yy(1))<26||(v<1?Math.log2(1/v):Math.log2(v))%Math.ceil(26/Math.max(1,yy(1)-yy(2)))))return;
+    mk("line",{x1:pl,x2:W-pr,y1:y,y2:y,stroke:"var(--line)","stroke-width":1});
+    var t=mk("text",{x:pl-6,y:y+7,"text-anchor":"end","font-size":21,fill:"var(--mut)"});t.textContent=v+"배"});
+  var lastY="";M.forEach(function(m,i){var y=m.slice(0,4);if(y!==lastY&&(labels||m.slice(5)==="01")&&(+y)%2===0){var t=mk("text",{x:xx(i),y:H-7,"text-anchor":"middle","font-size":21,fill:"var(--mut)"});t.textContent="'"+y.slice(2)}lastY=y});
   lines.forEach(function(L){
     var d="",pen=false;L.c.forEach(function(v,i){if(v>0){d+=(pen?"L":"M")+xx(i).toFixed(1)+","+yy(v).toFixed(1);pen=true}else pen=false});
     var p=mk("path",{d:d,fill:"none",stroke:L.col,"stroke-width":L.w||2,"stroke-linejoin":"round"});if(L.dash)p.setAttribute("stroke-dasharray",L.dash);
@@ -54,7 +55,7 @@ function table(cols,rows,onclick){
   var w=el("div","table-frame");w.tabIndex=0;var tb=el("table","scrollt"),hr=el("tr");
   cols.forEach(function(c){hr.appendChild(el("th",null,c))});tb.appendChild(hr);
   rows.forEach(function(r){var tr=el("tr");r.cells.forEach(function(v,i){var td=el("td",i?r.cls[i]||"":"",v);if(!i&&r.bold)td.style.fontWeight="700";tr.appendChild(td)});
-    if(r.on){tr.style.background="#3a3215";Array.prototype.forEach.call(tr.children,function(td){td.style.background="#3a3215"})}
+    if(r.on){tr.style.background="var(--sel)";Array.prototype.forEach.call(tr.children,function(td){td.style.background="var(--sel)"})}
     if(onclick&&r.key!=null){tr.style.cursor="pointer";tr.onclick=function(){onclick(r.key)}}
     tb.appendChild(tr)});
   w.appendChild(tb);return w;
@@ -78,7 +79,7 @@ function card(c,i,o,snap){
   var m=el("div","mets");
   [["PBR",o.pbr!=null?o.pbr.toFixed(2):"–"],["PER",o.per!=null?o.per.toFixed(1):"–"],["PCR",o.pcr!=null?o.pcr.toFixed(1):"–"],["GP/A",o.gpa!=null?o.gpa.toFixed(0)+"%":"–"],["F",o.f+"/3"],["12개월",pc(o.mom,true)]].forEach(function(x){var s=el("span","met",x[0]);s.appendChild(el("b",null,x[1]));m.appendChild(s)});
   b.appendChild(m);
-  if(o.risk){var r=el("div","sub","최근 1년 공시: "+o.risk);r.style.color="#f4c04e";b.appendChild(r)}
+  if(o.risk){var r=el("div","sub","최근 1년 공시: "+o.risk);r.style.color="var(--l1)";b.appendChild(r)}
   b.onclick=function(){var R=X.BY()[c];if(R)X.openSheet(R);else window.open("https://m.stock.naver.com/domestic/stock/"+c+"/total","_blank","noopener")};
   return b;
 }
@@ -87,6 +88,10 @@ function card(c,i,o,snap){
 function loadStop(k){
   if(SL[k])return;SL[k]={wait:true};
   fetch("stoploss/"+k+".json",{cache:"no-cache"}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json()}).then(function(j){SL[k]=j;X.render()}).catch(function(){SL[k]={err:true};X.render()});
+}
+function loadBand(b){
+  if(BG[b])return;BG[b]={wait:true};
+  fetch("grid/"+b+".json",{cache:"no-cache"}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json()}).then(function(j){BG[b]=j;X.render()}).catch(function(){BG[b]={err:true};X.render()});
 }
 function views(L,season){
   var nav=el("div","pfbar");nav.setAttribute("aria-label","팩터 분석");nav.setAttribute("role","group");
@@ -98,7 +103,7 @@ function views(L,season){
   });L.appendChild(nav);
 }
 function draw(L){
-  var gridEnd=J.grid_asof||J.asof;
+  var gridEnd=J.grid_asof||J.asof,Y0=gridEnd.slice(0,4),Y1=String(Y0-1),yl=function(y){return y.slice(2)+"년"};
   var season=location.hash==="#small-season";views(L,season);
   if(J.bands&&!J.bands.some(function(x){return x.k===st.b}))st.b="S";
   if(st.b!=="S"&&st.f==="W")st.f="Q";
@@ -110,7 +115,9 @@ function draw(L){
   var sl=slCan?st.sl:0;
   if(sl)loadStop(sl);
   slOn=Boolean(sl&&SL[sl].grid);
-  var ord=J.order,s=st.s;if(ord.indexOf(s)<0||!row(s,st.f,st.n,st.r))s=st.s=3;
+  if(st.b!=="S")loadBand(st.b);
+  var ready=st.b==="S"||Boolean(BG[st.b].grid);
+  var ord=J.order,s=st.s;if(ready&&(ord.indexOf(s)<0||!row(s,st.f,st.n,st.r)))s=st.s=3;
   var BD=band(),d=el("p","desc");
   d.innerHTML="거래 가능한 보통주 중 <b>"+BD.l+"("+BD.d+")</b>에서 고르는 강환국식 팩터 전략. "+(st.b==="S"?"":"<b>강환국 원래 전략은 소형주용</b>이고, 이 구간은 같은 규칙을 적용해 본 비교용입니다. ")+J.start.slice(0,7).replace("-",".")+"~"+gridEnd.slice(0,7).replace("-",".")+" 백테스트 · <b>과거 상장폐지 종목도 분석 대상에 포함</b> · 재무는 공시 다음 날부터 · 전날 종가 신호 → 다음 날 시가 체결 · 수수료+매도세+슬리피지 "+J.slip.toFixed(1)+"% 반영 · 20일 평균 거래대금 "+J.min_val+"억↑. 데이터 "+J.asof+".";
   if(season){
@@ -133,12 +140,17 @@ function draw(L){
     L.appendChild(seg("종목별 손절",[[0,"없음"]].concat(stops.map(function(k){return [k,"-"+k+"%"]})),"sl"));
     if(sl)L.appendChild(el("p","desc","종가가 평균 매입가보다 "+sl+"% 이상 내리면 다음 거래 가능 시가에 전량 매도합니다. 매도 대금은 다음 리밸런싱까지 현금으로 두고, 그때 다시 순위에 들면 또 삽니다. 시가가 더 내려서 열리면 손실은 "+sl+"%보다 커집니다."));
     if(sl&&!slOn){
-      if(SL[sl].err){L.appendChild(el("p","desc","손절 결과를 불러오지 못했습니다."));var rt=el("button","tgl","다시 불러오기");rt.type="button";rt.onclick=function(){delete SL[sl];X.render()};L.appendChild(rt)}
+      if(SL[sl].err){X.retry(L,"손절 결과를 불러오지 못했습니다.",function(){delete SL[sl]})}
       else L.appendChild(el("p","desc","손절 "+sl+"% 결과를 불러오는 중…"));
       return;
     }
   }else if(!season&&stops.length&&st.sl)L.appendChild(el("p","desc","손절은 '소형주 · 🔴 빼기'에서만 계산합니다. 아래 숫자에는 손절이 들어가지 않았습니다."));
 
+  if(!ready){
+    if(BG[st.b].err)X.retry(L,"이 구간의 결과를 불러오지 못했습니다.",function(){delete BG[st.b]});
+    else L.appendChild(el("p","desc",BD.l+" 결과를 불러오는 중…"));
+    return;
+  }
   if(season){
     return window.FactorSeason.render(L,st,ord,nm,table,chart,function(k){st.s=k;keep();X.render()},
       function(k){return row(k,st.f,st.n,st.r)},J.start,gridEnd);
@@ -147,18 +159,18 @@ function draw(L){
   // 성과 표
   L.appendChild(el("div","sec",BD.l+" 전략별 성과 · "+FQ[st.f]+" "+st.n+"종목 · 🟡"+(st.r?"빼기":"포함")+(hasRed?" · 🔴"+(st.red?"빼기":"포함"):"")+(st.tp?" · 익절 "+st.tp+"%":"")+(sl?" · 손절 -"+sl+"%":"")));
   var rows=ord.map(function(k){var g=row(k,st.f,st.n,st.r);if(!g)return null;var y=g.y||{};
-    return {key:k,on:k===s,bold:k===99,cells:[nm(k),pc(g.cagr),pc(g.mdd),pc(y["2026"],true),pc(y["2025"],true),pc(g.cost)],cls:{1:cls(g.cagr),3:cls(y["2026"]),4:cls(y["2025"])}}}).filter(Boolean);
+    return {key:k,on:k===s,bold:k===99,cells:[nm(k),pc(g.cagr),pc(g.mdd),pc(y[Y0],true),pc(y[Y1],true),pc(g.cost)],cls:{1:cls(g.cagr),3:cls(y[Y0]),4:cls(y[Y1])}}}).filter(Boolean);
   L.appendChild(el("div","small","전체 기간 "+J.start+" ~ "+gridEnd));
-  L.appendChild(table(["전략","연복리","최대낙폭","26년","25년","비용/년"],rows,function(k){st.s=k;keep();X.render()}));
-  L.appendChild(el("div","small","줄을 누르면 아래 곡선·종목이 그 전략으로 바뀝니다. 26년은 "+gridEnd.slice(5).replace("-","/")+"까지. 비용 = 수수료+세금+슬리피지(계좌 대비 연간)."));
+  L.appendChild(table(["전략","연복리","최대낙폭",yl(Y0),yl(Y1),"비용/년"],rows,function(k){st.s=k;keep();X.render()}));
+  L.appendChild(el("div","small","줄을 누르면 아래 곡선·종목이 그 전략으로 바뀝니다. "+yl(Y0)+"은 "+gridEnd.slice(5).replace("-","/")+"까지. 비용 = 수수료+세금+슬리피지(계좌 대비 연간)."));
   var g=row(s,st.f,st.n,st.r);
   var dd=el("p","desc");dd.style.marginTop="8px";dd.innerHTML="<b>"+nm(s)+"</b> — "+(J.desc[String(s)]||"");L.appendChild(dd);
 
   // 곡선
   var co=row(99,st.f,st.n,st.r),b0=row(0,st.f,st.n,st.r),lines=[];
-  if(g)lines.push({name:nm(s),c:g.c,col:"#f4c04e",cagr:g.cagr,w:2.5});
-  if(co&&s!==99)lines.push({name:"7전략 동일비중",c:co.c,col:"#3ecf8e",cagr:co.cagr});
-  if(b0&&s!==0)lines.push({name:"초소형주(비교)",c:b0.c,col:"#8f9ab3",cagr:b0.cagr,dash:"4 4",w:1.5});
+  if(g)lines.push({name:nm(s),c:g.c,col:"var(--l1)",cagr:g.cagr,w:2.5});
+  if(co&&s!==99)lines.push({name:"7전략 동일비중",c:co.c,col:"var(--l2)",cagr:co.cagr});
+  if(b0&&s!==0)lines.push({name:"초소형주(비교)",c:b0.c,col:"var(--mut)",cagr:b0.cagr,dash:"4 4",w:1.5});
   L.appendChild(el("div","sec","자산 곡선 (1 = 시작, 로그 눈금)"));L.appendChild(chart(lines));
 
   // 연도별
@@ -185,7 +197,7 @@ function draw(L){
   else{
     var nb=J.next_basis,stale=0;
     if(J.next_fin)list.forEach(function(c){var o=S.stocks[c];if(!o||o.fin!==J.next_fin)stale++});
-    info.innerHTML="<b>다음 분기 리밸런싱: "+(J.next||"–")+" 시가</b>(공휴일이면 다음 거래일) · "+(nb||"")+" 반영 예정. 지금 목록은 "+N.sig+" 종가와 그때까지 낸 보고서 기준이라 그날까지 바뀝니다. 리밸런싱 날 0시쯤 ntfy로 알림."+(stale&&nb?" <b style='color:#f4c04e'>"+nb+"가 아직 반영 안 된 종목 "+stale+"개</b> — 매일 밤 수집하며 채워집니다.":"");
+    info.innerHTML="<b>다음 분기 리밸런싱: "+(J.next||"–")+" 시가</b>(공휴일이면 다음 거래일) · "+(nb||"")+" 반영 예정. 지금 목록은 "+N.sig+" 종가와 그때까지 낸 보고서 기준이라 그날까지 바뀝니다. 리밸런싱 날 0시쯤 ntfy로 알림."+(stale&&nb?" <b style='color:var(--l1)'>"+nb+"가 아직 반영 안 된 종목 "+stale+"개</b> — 매일 밤 수집하며 채워집니다.":"");
     if(st.f!=="Q")info.innerHTML+=" ("+FQ[st.f]+" 리밸런싱이면 매 "+(st.f==="M"?"월 첫":"주 첫")+" 거래일 시가에 이 목록으로 교체.)";
   }
   L.appendChild(info);
@@ -205,10 +217,10 @@ function draw(L){
 }
 function render(L){
   if(J)return draw(L);
-  if(err){L.appendChild(el("div","empty","소형주 전략 데이터를 불러오지 못했습니다."));return}
+  if(err)return X.retry(L,"전략 결과를 불러오지 못했습니다.",function(){err=false;loading=false});
   L.appendChild(el("div","empty","불러오는 중…"));
   if(loading)return;loading=true;
-  fetch("smallcap.json?t="+Date.now()).then(function(r){if(!r.ok)throw new Error(r.status);return r.json()}).then(function(j){
+  fetch("smallcap.json",{cache:"no-cache"}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json()}).then(function(j){
     takeProfits=Array.from(new Set(j.grid.map(function(g){return g.tp||0}))).sort(function(a,b){return a-b});
     J=j;X.render();
   }).catch(function(){err=true;X.render()});

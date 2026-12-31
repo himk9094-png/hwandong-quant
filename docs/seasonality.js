@@ -42,8 +42,8 @@ function render(L,st,ord,name,table,chart,select,annualRow,start,end){
     return {key:k,on:k===s,cells:[name(k),pct(p.winter.cagr),pct(base.cagr),points(delta),pct(p.winter.dd),pct(base.mdd)],cls:{3:X.cls(delta)}};
   }).filter(Boolean),select));
   L.appendChild(el("div","sec","전체 기간 자산 곡선"));
-  L.appendChild(chart([{name:"11월~4월",c:w.c,cagr:w.cagr,col:"#f4c04e",w:2.5},
-    {name:"연중",c:pair.all.c,cagr:a.cagr,col:"#75a8ff"}],j.marks));
+  L.appendChild(chart([{name:"11월~4월",c:w.c,cagr:w.cagr,col:"var(--l1)",w:2.5},
+    {name:"연중",c:pair.all.c,cagr:a.cagr,col:"var(--l3)"}],j.marks));
   L.appendChild(el("div","sec","완료된 시즌별 수익률"));
   L.appendChild(el("p","desc","11월부터 다음 해 10월까지 끝난 "+n+"시즌으로 승패를 계산합니다. 시작·끝의 미완료 구간은 위의 전체 기간 성과에만 포함됩니다."));
   L.appendChild(table(["시즌","11~4월 투자","연중 투자","차이"],j.years.map(function(y,i){

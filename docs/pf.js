@@ -187,7 +187,7 @@ function drawResult(box,p){
   var res=simulate(p),s=stats(res.eq,res.dates),sb=stats(res.bm,res.dates),se=stats(res.ew,res.dates);
   if(!s){box.appendChild(el("div","empty","기간이 너무 짧습니다."));return}
   box.appendChild(chart(res));
-  var leg=el("div","small");leg.innerHTML="<span style='color:#f4c04e'>━ 내 전략</span> &nbsp; <span style='color:#8f9ab3'>━ "+res.bmName+" 지수</span> &nbsp; <span style='color:#4d8eff'>┅ "+(p.type==="rule"?"같은 조건 전 종목 평균":"전 종목 평균")+"</span>";box.appendChild(leg);
+  var leg=el("div","small");leg.innerHTML="<span style='color:var(--l1)'>━ 내 전략</span> &nbsp; <span style='color:var(--mut)'>━ "+res.bmName+" 지수</span> &nbsp; <span style='color:var(--l3)'>┅ "+(p.type==="rule"?"같은 조건 전 종목 평균":"전 종목 평균")+"</span>";box.appendChild(leg);
   var tb=el("table"),hr=el("tr");["",ym(res.dates[0])+"~","연평균","MDD","샤프"].forEach(function(x){hr.appendChild(el("th",null,x))});tb.appendChild(hr);
   [["내 전략",s],[res.bmName,sb],["전 종목 평균",se]].forEach(function(x){var tr=el("tr");tr.appendChild(el("td",null,x[0]));var v=x[1];
     [v.tot,v.cagr,v.mdd].forEach(function(z){tr.appendChild(el("td",cls(z),X.F.sp(z)))});tr.appendChild(el("td",null,v.sh.toFixed(2)));tb.appendChild(tr)});
@@ -240,10 +240,10 @@ function chart(res){
   var lmn=Math.log(mn),rg=(Math.log(mx)-lmn)||1,n=res.eq.length;
   var ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 "+w+" "+h);svg.setAttribute("preserveAspectRatio","none");svg.setAttribute("class","pfchart");
   var y=function(v){return (h-6-(Math.log(v)-lmn)/rg*(h-12)).toFixed(1)};
-  var base=document.createElementNS(ns,"line");base.setAttribute("x1",0);base.setAttribute("x2",w);base.setAttribute("y1",y(1));base.setAttribute("y2",y(1));base.setAttribute("stroke","#2c3754");base.setAttribute("vector-effect","non-scaling-stroke");svg.appendChild(base);
-  [[res.ew,"#4d8eff","4 3"],[res.bm,"#8f9ab3",""],[res.eq,"#f4c04e",""]].forEach(function(s){
+  var base=document.createElementNS(ns,"line");base.setAttribute("x1",0);base.setAttribute("x2",w);base.setAttribute("y1",y(1));base.setAttribute("y2",y(1));base.setAttribute("stroke","var(--line)");base.setAttribute("vector-effect","non-scaling-stroke");svg.appendChild(base);
+  [[res.ew,"var(--l3)","4 3"],[res.bm,"var(--mut)",""],[res.eq,"var(--l1)",""]].forEach(function(s){
     var pl=document.createElementNS(ns,"polyline");pl.setAttribute("points",s[0].map(function(v,i){return (i/(n-1)*w).toFixed(1)+","+y(v)}).join(" "));
-    pl.setAttribute("fill","none");pl.setAttribute("stroke",s[1]);pl.setAttribute("stroke-width",s[1]==="#f4c04e"?"2.5":"1.5");if(s[2])pl.setAttribute("stroke-dasharray",s[2]);pl.setAttribute("vector-effect","non-scaling-stroke");svg.appendChild(pl)});
+    pl.setAttribute("fill","none");pl.setAttribute("stroke",s[1]);pl.setAttribute("stroke-width",s[1]==="var(--l1)"?"2.5":"1.5");if(s[2])pl.setAttribute("stroke-dasharray",s[2]);pl.setAttribute("vector-effect","non-scaling-stroke");svg.appendChild(pl)});
   var wr=el("div");wr.appendChild(svg);var ax=el("div","small");ax.style.display="flex";ax.style.justifyContent="space-between";ax.appendChild(el("span",null,ym(res.dates[0])));ax.appendChild(el("span",null,"로그 눈금"));ax.appendChild(el("span",null,ym(res.dates[n-1])));wr.appendChild(ax);
   return wr;
 }

@@ -35,6 +35,7 @@ function alertHash(){return hsh(JSON.stringify(alertList()))}
 function registered(){return !!J&&((J.mine&&J.mine.h)||hsh("[]"))===alertHash()}
 function sync(force,bg){
   if(!J||!J.cfg||!J.cfg.reg)return Promise.resolve(false);
+  try{if(localStorage.getItem(KEY)===null)return Promise.resolve(false)}catch(e){return Promise.resolve(false)}   // 전략을 만든 적 없는 기기: 빈 목록으로 서버 알림을 지우지 않게
   var list=alertList(),h=hsh(JSON.stringify(list));if(registered())return Promise.resolve(true);
   var last={};try{last=JSON.parse(localStorage.getItem(SK)||"{}")}catch(e){}
   if(!force&&last.h===h&&Date.now()-last.t<6*36e5)return Promise.resolve(false);
@@ -72,8 +73,9 @@ function regCls(r){return r==="바닥권"?"good":r==="과열권"?"up":""}
 
 // ---------------------------------------------------------------- 화면: 메인
 function render(L){
-  if(!X){L.appendChild(el("div","empty",err?"코인 데이터를 불러오지 못했습니다 ("+err.message+"). 코인 작업(coin)이 한 번 돌아야 생깁니다.":"불러오는 중…"));
-    if(!err)data().then(function(){Q.render()}).catch(function(){Q.render()});return}
+  if(!X){if(err)return Q.retry(L,"코인 시세를 불러오지 못했습니다.",function(){err=null});
+    L.appendChild(el("div","empty","불러오는 중…"));
+    data().then(function(){Q.render()}).catch(function(){Q.render()});return}
   if(cur)return renderOne(L);
   var d=el("p","desc");d.innerHTML="BTC·ETH·SOL·XRP 일봉(한국시간 오전 9시 마감) + 무료 온체인 데이터(Coin Metrics). <b>2시간마다 자동 갱신</b>되고 새 신호는 ntfy로 옵니다. XRP는 보유하지 않는 <b>백테스트용</b>.";L.appendChild(d);
   regimeCard(L);coinTable(L);paper(L);compare(L);ut4h(L);mine(L);alerts(L);
@@ -108,9 +110,9 @@ function mvrvChart(){
   var q=function(f){return s[Math.floor(f*(s.length-1))]},lo=q(.2),hi=q(.8),lo1=q(.1),hi1=q(.9);
   var w=600,h=90,mn=s[0],mx=s[s.length-1],rg=mx-mn||1,y=function(x){return (h-4-(x-mn)/rg*(h-8)).toFixed(1)};
   var ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 "+w+" "+h);svg.setAttribute("preserveAspectRatio","none");svg.setAttribute("class","spark");
-  [[lo,"#3ecf8e","4 4"],[hi,"#ff5d5d","4 4"],[lo1,"#3ecf8e",""],[hi1,"#ff5d5d",""]].forEach(function(z){var ln=document.createElementNS(ns,"line");ln.setAttribute("x1",0);ln.setAttribute("x2",w);ln.setAttribute("y1",y(z[0]));ln.setAttribute("y2",y(z[0]));ln.setAttribute("stroke",z[1]);if(z[2])ln.setAttribute("stroke-dasharray",z[2]);else ln.setAttribute("stroke-opacity",".7");ln.setAttribute("vector-effect","non-scaling-stroke");svg.appendChild(ln)});
+  [[lo,"var(--l2)","4 4"],[hi,"var(--up)","4 4"],[lo1,"var(--l2)",""],[hi1,"var(--up)",""]].forEach(function(z){var ln=document.createElementNS(ns,"line");ln.setAttribute("x1",0);ln.setAttribute("x2",w);ln.setAttribute("y1",y(z[0]));ln.setAttribute("y2",y(z[0]));ln.setAttribute("stroke",z[1]);if(z[2])ln.setAttribute("stroke-dasharray",z[2]);else ln.setAttribute("stroke-opacity",".7");ln.setAttribute("vector-effect","non-scaling-stroke");svg.appendChild(ln)});
   var pts=[];v.forEach(function(x,k){if(CE.isn(x))pts.push((k/(v.length-1)*w).toFixed(1)+","+y(x))});
-  var pl=document.createElementNS(ns,"polyline");pl.setAttribute("points",pts.join(" "));pl.setAttribute("fill","none");pl.setAttribute("stroke","#f4c04e");pl.setAttribute("stroke-width","2");pl.setAttribute("vector-effect","non-scaling-stroke");svg.appendChild(pl);
+  var pl=document.createElementNS(ns,"polyline");pl.setAttribute("points",pts.join(" "));pl.setAttribute("fill","none");pl.setAttribute("stroke","var(--l1)");pl.setAttribute("stroke-width","2");pl.setAttribute("vector-effect","non-scaling-stroke");svg.appendChild(pl);
   var wr=el("div");wr.style.marginTop="8px";wr.appendChild(svg);wr.appendChild(el("div","small","BTC MVRV 최근 4년 · 초록 실선 하위 10%("+lo1.toFixed(2)+") · 점선 하위 20%("+lo.toFixed(2)+") · 빨강 점선 상위 20%("+hi.toFixed(2)+") · 실선 상위 10%("+hi1.toFixed(2)+")"));return wr;
 }
 function coinTable(L){
@@ -229,13 +231,13 @@ function stTd(st){var main=st.hold>0?"보유 "+Math.round(st.hold*100)+"%":"현�
   return td2(main,sub.join(" · "),st.hold>0?"up":"")}
 function $s(){var B=document.querySelector("#sheetBody");B.innerHTML="";return B}
 function priceChart(s){
-  var C=X.coins[s],n=X.n,from=Math.max(C.first,n-365),ser=[["c","#f4c04e",""],["s200","#4d8eff","4 3"],["s365","#3ecf8e","4 3"]],all=[];
+  var C=X.coins[s],n=X.n,from=Math.max(C.first,n-365),ser=[["c","var(--l1)",""],["s200","var(--l3)","4 3"],["s365","var(--l2)","4 3"]],all=[];
   ser.forEach(function(z){for(var i=from;i<n;i++)if(CE.isn(C[z[0]][i]))all.push(C[z[0]][i])});
   var w=600,h=110,mn=Math.min.apply(null,all),mx=Math.max.apply(null,all),rg=mx-mn||1,N=n-from;
   var ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 "+w+" "+h);svg.setAttribute("preserveAspectRatio","none");svg.setAttribute("class","spark");svg.style.height="110px";
   ser.forEach(function(z){var pts=[];for(var i=from;i<n;i++){var v=C[z[0]][i];if(CE.isn(v))pts.push(((i-from)/(N-1)*w).toFixed(1)+","+(h-4-(v-mn)/rg*(h-8)).toFixed(1))}
     var pl=document.createElementNS(ns,"polyline");pl.setAttribute("points",pts.join(" "));pl.setAttribute("fill","none");pl.setAttribute("stroke",z[1]);pl.setAttribute("stroke-width",z[0]==="c"?"2":"1.3");if(z[2])pl.setAttribute("stroke-dasharray",z[2]);pl.setAttribute("vector-effect","non-scaling-stroke");svg.appendChild(pl)});
-  var wr=el("div");wr.appendChild(svg);var lg=el("div","small");lg.innerHTML="최근 1년 · <span style='color:#f4c04e'>━ 종가</span> <span style='color:#4d8eff'>┅ 200일선</span> <span style='color:#3ecf8e'>┅ 365일선</span>";wr.appendChild(lg);return wr;
+  var wr=el("div");wr.appendChild(svg);var lg=el("div","small");lg.innerHTML="최근 1년 · <span style='color:var(--l1)'>━ 종가</span> <span style='color:var(--l3)'>┅ 200일선</span> <span style='color:var(--l2)'>┅ 365일선</span>";wr.appendChild(lg);return wr;
 }
 
 // ---------------------------------------------------------------- 전략 실행
@@ -271,8 +273,8 @@ function renderOne(L){
   var coins=P.type==="mix"?mixCoins(P):P.coins,levB=isP?opt.lev:!!P.lev,h=hold(coins,start,levB),b=hold({BTC:1},start,false);
   var s=CE.stats(r.eq,r.expo),sh=CE.stats(h.eq,h.expo),sb=CE.stats(b.eq,b.expo);
   if(!s){L.appendChild(el("div","empty","기간이 너무 짧습니다."));return}
-  L.appendChild(chart([[r.eq,"#f4c04e",""],[h.eq,"#8f9ab3",""],[b.eq,"#4d8eff","4 3"]],r.i0));
-  var lg=el("div","small");lg.innerHTML="<span style='color:#f4c04e'>━ 이 전략</span> &nbsp; <span style='color:#8f9ab3'>━ 같은 코인 그냥 보유</span> &nbsp; <span style='color:#4d8eff'>┅ BTC 보유</span>";L.appendChild(lg);
+  L.appendChild(chart([[r.eq,"var(--l1)",""],[h.eq,"var(--mut)",""],[b.eq,"var(--l3)","4 3"]],r.i0));
+  var lg=el("div","small");lg.innerHTML="<span style='color:var(--l1)'>━ 이 전략</span> &nbsp; <span style='color:var(--mut)'>━ 같은 코인 그냥 보유</span> &nbsp; <span style='color:var(--l3)'>┅ BTC 보유</span>";L.appendChild(lg);
   var t=table(["",D(r.i0).slice(0,7)+"~","연평균","MDD","샤프","투자비중"]);
   [["이 전략",s],["그냥 보유",sh],["BTC 보유",sb]].forEach(function(x){var v=x[1],tr=el("tr");tr.appendChild(el("td",null,x[0]));
     [v.tot,v.cagr,v.mdd].forEach(function(z){tr.appendChild(el("td",cls(z),p0(z)))});tr.appendChild(el("td",null,v.sh.toFixed(2)));tr.appendChild(el("td",null,Math.round(v.expo)+"%"));t.appendChild(tr)});
@@ -293,9 +295,9 @@ function chart(S,i0){
   var lmn=Math.log(Math.min.apply(null,all)),rg=(Math.log(Math.max.apply(null,all))-lmn)||1,n=S[0][0].length,step=Math.max(1,Math.floor(n/400));
   var ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 "+w+" "+h);svg.setAttribute("preserveAspectRatio","none");svg.setAttribute("class","pfchart");
   var y=function(v){return (h-6-(Math.log(Math.max(v,1e-6))-lmn)/rg*(h-12)).toFixed(1)};
-  var base=document.createElementNS(ns,"line");base.setAttribute("x1",0);base.setAttribute("x2",w);base.setAttribute("y1",y(1));base.setAttribute("y2",y(1));base.setAttribute("stroke","#2c3754");base.setAttribute("vector-effect","non-scaling-stroke");svg.appendChild(base);
+  var base=document.createElementNS(ns,"line");base.setAttribute("x1",0);base.setAttribute("x2",w);base.setAttribute("y1",y(1));base.setAttribute("y2",y(1));base.setAttribute("stroke","var(--line)");base.setAttribute("vector-effect","non-scaling-stroke");svg.appendChild(base);
   S.slice().reverse().forEach(function(s){var pts=[];for(var i=0;i<n;i+=step)pts.push((i/(n-1)*w).toFixed(1)+","+y(s[0][i]));pts.push(w+","+y(s[0][n-1]));
-    var pl=document.createElementNS(ns,"polyline");pl.setAttribute("points",pts.join(" "));pl.setAttribute("fill","none");pl.setAttribute("stroke",s[1]);pl.setAttribute("stroke-width",s[1]==="#f4c04e"?"2.5":"1.5");if(s[2])pl.setAttribute("stroke-dasharray",s[2]);pl.setAttribute("vector-effect","non-scaling-stroke");svg.appendChild(pl)});
+    var pl=document.createElementNS(ns,"polyline");pl.setAttribute("points",pts.join(" "));pl.setAttribute("fill","none");pl.setAttribute("stroke",s[1]);pl.setAttribute("stroke-width",s[1]==="var(--l1)"?"2.5":"1.5");if(s[2])pl.setAttribute("stroke-dasharray",s[2]);pl.setAttribute("vector-effect","non-scaling-stroke");svg.appendChild(pl)});
   var wr=el("div");wr.appendChild(svg);var ax=el("div","small");ax.style.display="flex";ax.style.justifyContent="space-between";ax.appendChild(el("span",null,D(i0).slice(0,7)));ax.appendChild(el("span",null,"로그 눈금"));ax.appendChild(el("span",null,D(i0+n-1).slice(0,7)));wr.appendChild(ax);return wr;
 }
 
