@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Combo bot (KR only): KODEX200 trend 50 + KODEX semiconductor day/night 30 + 20 beaten-down quality small caps 20.
+"""Combo bot (KR only): KODEX semiconductor day/night 30 + 20 beaten-down quality small caps 30 + cash 40.
 
 Every order goes into an opening or closing single-price auction, so a fill is the official open/close price.
 It keeps its own ledger and never sells more than it bought itself: your own shares are left alone.
 
   hq combo status          ledger, positions, pending orders
   hq combo paper 10000000  start PAPER trading with this much money (nothing is sent)
-  hq combo live 3000000    start REAL trading with this much money (asks to type LIVE)
+  hq combo live            start REAL trading with the cash in the Toss account (asks to type LIVE)
+                           deposits and money from shares you sell yourself are picked up automatically
+  hq combo live 3000000    the same, but never use more than this much money
   hq combo off | on        pause / resume (paused = no orders at all, positions stay)
   hq combo exit            sell everything this bot bought at the next auctions, then stop
   hq combo fix 005930 12   set how many shares of a stock belong to this bot (after a split, or an order it lost track of)
@@ -30,10 +32,10 @@ except ImportError:
 
 STATE = f"{T.D}/combo.json"
 URL = os.environ.get("HQ_COMBO_URL", f"https://api.github.com/repos/{T.REPO}/contents/server/combo_now.json?ref=main")
-K, B, TAG = "069500", "091160", "hqc"                       # KODEX 200, KODEX 반도체, 주문표 머리말
-W = {"K": .5, "B": .3, "Q": .2}
-N, TP, FEE, TAX, SLIP = 20, 1.20, .00015, .002, .005         # TAX·SLIP은 모의 체결에서만(소형주)
-NAME = {K: "KODEX200", B: "KODEX반도체"}
+B, TAG = "091160", "hqc"                                    # KODEX 반도체, 주문표 머리말
+W = {"B": .3, "Q": .3, "C": .4}                             # 반도체 낮밤, 강화 퀄리티, 늘 현금(2027-01-01 주인 결정)
+N, TP, FEE, TAX = 20, 1.20, .00015, .002                     # TAX는 모의 체결에서만(소형주). 체결가는 시가·종가 그대로 본다
+NAME = {B: "KODEX반도체"}
 FINAL = {"FILLED", "CANCELED", "CANCELLED", "REPLACED", "REJECTED", "EXPIRED"}
 MAX_SLIP = .0005
 MAX_ORDER = 99_000_000                                       # 1억원 이상은 토스가 따로 확인을 요구한다
@@ -50,9 +52,14 @@ def fresh(mode="off", budget=0) -> dict:
 def load() -> dict:
     try:
         with open(STATE, encoding="utf-8") as f:
-            return json.load(f)
+            c = json.load(f)
     except FileNotFoundError:
         return fresh()
+    if set(c["cash"]) != set(W):                             # 비중이 다른 옛 장부
+        if c["mode"] == "live":
+            sys.exit("This ledger was made with another mix. Nothing was sent.")
+        return fresh(c["mode"], c["budget"])
+    return c
 
 
 def save(c: dict):
@@ -145,7 +152,7 @@ def signal(prev: str, until) -> dict | None:
     while True:
         j = read_signal()
         if (j and j.get("v") == 1 and j.get("sig") == prev and str(j.get("made", ""))[:10] == f"{T.now_kst():%Y-%m-%d}"
-                and isinstance(j.get("k"), bool) and isinstance(j.get("go"), bool) and isinstance(j.get("list"), list)):
+                and isinstance(j.get("go"), bool) and isinstance(j.get("list"), list)):
             return j
         if T.now_kst() >= until:
             return None
@@ -226,10 +233,8 @@ def settle(c, notes):
             if (buy and px > p["lim"]) or (not buy and px < p["lim"]):
                 done(c, cid, f"{label} {'매수' if buy else '매도'} 안 됨(가격이 벗어남)", notes)
                 continue
-            small = p["s"] == "Q"
-            px *= 1 + (SLIP if buy else -SLIP) * small
             q, amount = p["q"], px * p["q"]
-            cost = amount * (FEE + (TAX if small and not buy else 0))
+            cost = amount * (FEE + (TAX if p["s"] == "Q" and not buy else 0))
         else:
             if not p.get("oid"):
                 ok, o = find(tc, p, {x.get("oid") for x in c["pending"].values()} | set(c.get("oids", [])))
@@ -250,6 +255,8 @@ def settle(c, notes):
             q, amount = int(T.num(e.get("filledQuantity"))), T.num(e.get("filledAmount"))
             cost, px = T.num(e.get("commission")) + T.num(e.get("tax")), T.num(e.get("averageFilledPrice"))
             c["oids"] = (c.get("oids", []) + [p["oid"]])[-300:]
+            if not buy and q > 0:
+                c["sales"] = (c.get("sales", []) + [[p["day"], amount - cost]])[-60:]
             if q > 0 and px > 0:
                 slipped(c, p, px, notes)
             if q <= 0 or amount <= 0:
@@ -262,7 +269,7 @@ def settle(c, notes):
     save(c)
 
 
-def reconcile(c, hs, frozen, notes):
+def reconcile(c, hs, frozen, px, notes):
     """주인이 봇 몫까지 직접 팔았으면 장부를 줄인다. 조회가 잠깐 틀린 것일 수 있어 다른 날 또 확인됐을 때만."""
     if c["mode"] != "live":
         return
@@ -279,11 +286,47 @@ def reconcile(c, hs, frozen, notes):
                 miss[sym] = first
                 notes.append(f"{nm(c, sym)}: 봇이 산 {x['q']}주 중 {have}주만 남아 있음")
                 continue
+            if c.get("auto"):                                # 판 돈은 sync_cash가 더하므로 넣은 돈이 두 번 늘지 않게 뺀다
+                c["budget"] -= (x["q"] - have) * (px.get(sym) or x["avg"])
             x["q"] = have
             if have <= 0:
                 del c["pos"][s][sym]
             notes.append(f"{nm(c, sym)}: 직접 파신 것으로 보고 봇 장부를 {have}주로 맞춤")
     c["miss"] = miss
+
+
+def sync_cash(c, notes):
+    """계좌의 원화 현금을 장부에 맞춘다: 입금한 돈, 주인이 직접 판 돈, 출금, 직접 산 돈. 현금 몫에 넣고 월초에 비중대로 나눈다."""
+    if c["mode"] != "live" or not c.get("auto") or c["pending"] or c["miss"]:   # 안 끝난 주문이나 확인 중인 종목이 있으면 금액이 틀린다
+        return
+    cash = T.krw_cash(T.account(T.cfg()))
+    if cash is None:
+        notes.append("계좌 현금을 못 읽어 금액은 그대로 둠")
+        return
+    diff = cash - sum(c["cash"].values())
+    if diff < 0 and not c.get("reuse"):                      # 며칠 전 판 돈이 아직 현금으로 안 잡힌 것일 수 있다
+        today = T.now_kst().date()
+        if -diff <= 1.01 * sum(a for d, a in c.get("sales", []) if (today - dt.date.fromisoformat(d)).days <= 5):
+            return
+    c["cash"]["C"] += diff
+    c["budget"] += diff
+    if abs(diff) >= 10_000:
+        notes.append(f"계좌 현금이 {won(abs(diff))} {'늘어' if diff > 0 else '줄어'} 반영함. 비중은 다음 월초에 다시 나눔")
+
+
+def learn_reuse(c):
+    """오늘 아침 판 돈이 오후에 주문 가능 현금으로 잡혀 있는지 보고 적어 둔다(토스 문서에 없다)."""
+    sold = sum(a for d, a in c.get("sales", []) if d == f"{T.now_kst():%Y-%m-%d}")
+    if c["mode"] != "live" or not c.get("auto") or c["pending"] or c["miss"] or sold <= 0:
+        return
+    cash = T.krw_cash(T.account(T.cfg()))
+    if cash is None:
+        return
+    diff = cash - sum(c["cash"].values())
+    if abs(diff) < .02 * sold:
+        c["reuse"] = True
+    elif diff < -.5 * sold:
+        c["reuse"] = False
 
 
 def submit(c, orders, phase, hs, notes):
@@ -439,21 +482,22 @@ def cmd_open(quiet=False):
     hs = {h["symbol"]: h for h in T.holdings(T.cfg())} if c["mode"] == "live" else {}
     sig = signal(x["prev"], x["start"] - dt.timedelta(minutes=7))
     if not sig:
-        notes.append("아침 신호가 늦어 추세·소형주는 그대로 두고 반도체 밤 보유분만 팖")
+        notes.append("아침 신호가 늦어 소형주는 그대로 두고 반도체 밤 보유분만 팖")
     month, swap = f"{T.now_kst():%Y-%m}", False
     if sig:
         c["names"].update(sig.get("names") or {})
-    px = prices({K, B} | {y for s in W for y in c["pos"][s]} | set(c["targets"]) | set(sig["list"] if sig else []))
+    px = prices({B} | {y for s in W for y in c["pos"][s]} | set(c["targets"]) | set(sig["list"] if sig else []))
     guard(c, px, notes)
     if T.now_kst() >= x["start"] - dt.timedelta(seconds=90):
         finish(c, "조합 봇 아침", notes + ["개장이 임박해 오늘 시가 주문은 쉼"])
         return
     frozen = T.frozen_stocks({y for y in set(c["pos"]["Q"]) | set(c["targets"]) | set(sig["list"] if sig else []) if y not in T.NEVER_SELL})
-    reconcile(c, hs, frozen, notes)
+    reconcile(c, hs, frozen, px, notes)
+    sync_cash(c, notes)
     if sig and c["month"] != month and not c["exit"]:
         missing = [y for s in W for y in c["pos"][s] if y not in px]
         odd = any(y.get("stop") for s in W for y in c["pos"][s].values())
-        if c["pending"] or missing or odd or frozen is None or K not in px or B not in px:
+        if c["pending"] or c["miss"] or missing or odd or frozen is None or B not in px:
             notes.append("월초 비중 맞추기를 다음 거래일로 미룸(안 끝난 주문, 빠진 시세, 확인할 종목 중 하나가 있음)")
         else:
             total = sum(value(c, s, px) for s in W)
@@ -464,8 +508,7 @@ def cmd_open(quiet=False):
             notes.append(f"{T.now_kst().month}월 비중 맞춤: 합계 {won(total)}")
     c["names"] = {y: n for y, n in c["names"].items() if y in c["targets"] or y in c["pos"]["Q"] or waiting(c, y)}
     go = bool(sig and sig["go"]) and not c["exit"] and not c.get("b_off")
-    want = False if c["exit"] else sig["k"] if sig else None
-    out = etf(c, "K", K, want, px, "추세") + etf(c, "B", B, go, px, "미국 하락 뒤 낮 보유" if go else "밤 보유 끝")
+    out = etf(c, "B", B, go, px, "미국 하락 뒤 낮 보유" if go else "밤 보유 끝")
     submit(c, out + stocks(c, sig, x["prev"], px, swap, frozen, notes), "o", hs, notes)
     if c["exit"] and not c["pending"] and not any(c["pos"].values()):
         c["paused"] = True
@@ -487,8 +530,9 @@ def cmd_close(quiet=False):
     notes = []
     settle(c, notes)
     hs = {h["symbol"]: h for h in T.holdings(T.cfg())} if c["mode"] == "live" else {}
+    learn_reuse(c)
     night = T.now_kst().weekday() != 4 and not c["exit"] and not c.get("b_off")
-    px = prices({K, B} | {y for s in W for y in c["pos"][s]})
+    px = prices({B} | {y for s in W for y in c["pos"][s]})
     guard(c, px, notes)
     submit(c, etf(c, "B", B, night, px, "밤 보유" if night else "주말 앞 정리"), "c", hs, notes)
     if quiet or c["mode"] == "live":
@@ -508,7 +552,7 @@ def cmd_close(quiet=False):
     total = sum(value(c, s, px) for s in W)
     c["log"] = (c["log"] + [[f"{T.now_kst():%Y-%m-%d}", round(total)]])[-800:]
     if notes:
-        notes.append(f"합계 {won(total)} ({total / c['budget'] * 100 - 100:+.1f}%)")
+        notes.append(f"합계 {won(total)}{gain(c, total)}")
     finish(c, "조합 봇 마감", notes)
 
 
@@ -517,27 +561,27 @@ def cmd_status():
     c = load()
     print(f"mode {c['mode'].upper()}{' PAUSED' if c['paused'] else ''}{' EXITING' if c['exit'] else ''}  budget {c['budget']:,.0f}  month {c['month']}")
     px = prices({y for s in W for y in c["pos"][s]}) if any(c["pos"].values()) else {}
-    for s, label in (("K", "KODEX200 trend"), ("B", "Semiconductor day/night"), ("Q", "Quality small caps")):
+    for s, label in (("B", "Semiconductor day/night"), ("Q", "Quality small caps"), ("C", "Cash")):
         print(f"\n{label}: {value(c, s, px):,.0f} KRW (cash {c['cash'][s]:,.0f})")
         for sym, x in c["pos"][s].items():
             p = px.get(sym) or x["avg"]
             print(f"  {sym} {x['q']:>6} sh  avg {x['avg']:>10,.0f}  now {p:>10,.0f}  {p / x['avg'] * 100 - 100:+.1f}%")
     for cid, p in c["pending"].items():
         print(f"pending {p['side']} {p['sym']} {p['q']} ({p['day']} {'open' if p['phase'] == 'o' else 'close'})")
-    for s, sym in (("B", B), ("K", K)):
-        r = [y[3] for y in c.get("slip", []) if y[1] == sym]
+    for label, etf_ in (("Semiconductor", True), ("Small caps", False)):
+        r = [y[3] for y in c.get("slip", []) if (y[1] == B) == etf_]
         if r:
-            print(f"{sym} real fills vs official auction price: {sum(r) / len(r):+.3%} avg of {len(r)} (+ = worse)")
+            print(f"{label} real fills vs official auction price: {sum(r) / len(r):+.3%} avg of {len(r)} (+ = worse)")
     if c.get("b_off"):
         print("Semiconductor day/night is STOPPED (fills slipped too much). Resume: hq combo on")
     total = sum(value(c, s, px) for s in W)
-    print(f"\ntotal {total:,.0f} KRW" + (f" ({total / c['budget'] * 100 - 100:+.2f}%)" if c["budget"] else ""))
+    print(f"\ntotal {total:,.0f} KRW{gain(c, total)}" + ("  (money follows the Toss account)" if c.get("auto") else ""))
 
 
 def cmd_fix(sym, text):
     """봇 몫 주식 수를 주인이 바로잡는다."""
     c, n = load(), int(text)
-    s = {K: "K", B: "B"}.get(sym, "Q")
+    s = "B" if sym == B else "Q"
     old, p = qty(c, s, sym), next(((i, p) for i, p in c["pending"].items() if p["sym"] == sym), None)
     if n < 0 or sym in T.NEVER_SELL or (not old and not p):
         sys.exit("This bot has no record of that stock.")
@@ -559,15 +603,21 @@ def cmd_fix(sym, text):
     print(f"{sym}: {old} -> {n} shares")
 
 
-def start(mode, text):
+def gain(c, total):
+    """넣은 돈 대비 수익률."""
+    return f" ({total / c['budget'] * 100 - 100:+.1f}%)" if c["budget"] > 0 else ""
+
+
+def start(mode, text=None):
+    """text가 없으면(실전만) 계좌에 있는 원화 현금 전부를 쓴다."""
     try:
-        money = int(text.replace(",", ""))
+        money = int(text.replace(",", "")) if text else None
     except ValueError:
         sys.exit("amount must be a number, e.g. hq combo paper 10000000")
     c = load()
     if c["mode"] == "live" and (c["pending"] or any(c["pos"].values())):
         sys.exit("This bot still holds real shares. First: hq combo exit")
-    if not 1_000_000 <= money <= 190_000_000:
+    if money is not None and not 1_000_000 <= money <= 190_000_000:
         sys.exit("amount must be between 1,000,000 and 190,000,000 KRW")
     tc = T.cfg()
     if mode == "live":
@@ -576,12 +626,15 @@ def start(mode, text):
         if tc.get("psell") or tc.get("pending"):
             sys.exit("The old bot still has unfinished orders. Check hq toss check, then try again tomorrow.")
         cash = T.krw_cash(T.account(tc))
-        if cash is None or cash < money:
-            sys.exit(f"KRW buying power {cash or 0:,.0f} is less than {money:,}")
+        if cash is None or cash < (money or 300_000):
+            sys.exit(f"KRW buying power {cash or 0:,.0f} is less than {money or 300_000:,}")
+        auto, money = money is None, int(money or cash)
         print(f"REAL orders with {money:,} KRW from the next auction. Small-cap slot is {money * W['Q'] / N:,.0f} KRW each.")
+        if auto:
+            print("ALL KRW cash in this Toss account belongs to the bot. New deposits and your own sales are added by themselves.")
         if input("Type LIVE to start: ").strip() != "LIVE":
             sys.exit("Nothing changed.")
-    save(fresh(mode, money))
+    save({**fresh(mode, money), "auto": mode == "live" and auto})
     print(f"combo -> {mode.upper()} with {money:,} KRW. Next: hq combo status")
 
 
@@ -592,6 +645,8 @@ def main():
         cmd_open(quiet)
     elif a[0] == "close":
         cmd_close(quiet)
+    elif a[0] == "live" and len(a) == 1:
+        start("live")
     elif a[0] in ("paper", "live") and len(a) > 1:
         start(a[0], a[1])
     elif a[0] in ("off", "on", "exit"):

@@ -419,5 +419,5 @@ Done. Commands:
   hq toss plan   what the 08:35 rotation would buy/sell  hq toss buy     run during the opening auction
   hq toss fills  fill price vs open (slippage)          hq toss rebalance     recheck current monthly holdings
   hq run micro   rebuild the morning microcap list now
-  hq combo status / paper 10000000 / live AMOUNT / off / on / exit / fix   combo bot (trend 50, semiconductor 30, quality 20)
+  hq combo status / paper 10000000 / live (account cash) / live AMOUNT / off / on / exit / fix   combo bot (semiconductor 30, quality 30, cash 40)
 __MSG__
