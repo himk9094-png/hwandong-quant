@@ -205,11 +205,11 @@ function sortBy(f,asc){return function(a,b){var x=a[f],y=b[f];if(!nz(x))return 1
 var SECS=[   // 아래 메뉴 → 그 안의 화면들
  {k:"home",l:"홈",t:["home","hold"],i:'<path d="M4 11l8-7 8 7v8.5a.5.5 0 0 1-.5.5H15v-6H9v6H4.5a.5.5 0 0 1-.5-.5z"/>'},
  {k:"list",l:"종목",t:["total","value","quality","mom","mf","signal","surge","lmom","lcombo","lmf","size"],i:'<path d="M5 7h14M5 12h14M5 17h9"/>'},
- {k:"strat",l:"전략",t:["small","pf","perf"],i:'<path d="M4 17l5-5.5 3.5 3L20 7M15 7h5v5"/>'},
+ {k:"strat",l:"전략",t:["small","pf","perf","cy"],i:'<path d="M4 17l5-5.5 3.5 3L20 7M15 7h5v5"/>'},
  {k:"paper",l:"모의투자",t:["mx","dn"],i:'<rect x="4" y="6.5" width="16" height="12.5" rx="2.5"/><path d="M9 6.5V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1.5M4 12h16"/>'},
  {k:"coin",l:"코인",t:["coin"],i:'<circle cx="12" cy="12" r="8"/><path d="M12 8.2L15.8 12 12 15.8 8.2 12z"/>'}
 ];
-var HASH={home:"",small:"#small",dn:"#daynight",mx:"#mix50"},LAST={};
+var HASH={home:"",small:"#small",dn:"#daynight",mx:"#mix50",cy:"#cycle"},LAST={};
 function hashOf(k){return k in HASH?HASH[k]:"#"+k}
 function secOf(k){return SECS.find(function(x){return x.t.indexOf(k)>=0})}
 var TABS=[
@@ -232,6 +232,7 @@ var TABS=[
  {k:"dn",l:"낮밤",custom:"dn"},
  {k:"pf",l:"내 포트폴리오",custom:"pf"},
  {k:"perf",l:"성과",custom:"perf"},
+ {k:"cy",l:"원자재",custom:"cy"},
  {k:"search",l:"검색",custom:"search"}
 ];
 
@@ -282,6 +283,7 @@ function paint(){
   if(t.custom==="small")return window.SC?window.SC.render(L):L.appendChild(el("div","empty","불러오는 중…"));
   if(t.custom==="mx")return window.MX?window.MX.render(L):L.appendChild(el("div","empty","불러오는 중…"));
   if(t.custom==="dn")return window.DN?window.DN.render(L):L.appendChild(el("div","empty","불러오는 중…"));
+  if(t.custom==="cy")return window.CY?window.CY.render(L):L.appendChild(el("div","empty","불러오는 중…"));
   if(t.custom==="perf")return renderPerf(L);
   if(t.custom==="search")return renderSearch(L);
   var rows=R.filter(function(r){return t.f(r)&&filt(r)}).sort(t.s);
@@ -373,6 +375,7 @@ function chrome(){
 function goTab(k){
   if(!TABS.some(function(x){return x.k===k}))return;
   if(k==="coin"&&window.CO)window.CO.home();
+  if(k==="cy"&&window.CY)window.CY.home();
   tab=k;var S=secOf(k);if(S)LAST[S.k]=k;rememberTab(k);shown=50;chrome();render();window.scrollTo(0,0);
 }
 function retry(L,msg,reset){   // 불러오기 실패 → 그 자리에서 다시
@@ -416,5 +419,6 @@ else fetch("data/latest.json?t="+Date.now()).then(function(r){if(!r.ok)throw new
 <script src="coin.js?v=4"></script>
 <script src="daynight.js?v=3"></script>
 <script src="mix50.js?v=3"></script>
+<script src="cycle.js?v=1"></script>
 </body>
 </html>
