@@ -105,6 +105,8 @@ def main(argv=None) -> int:
     ap.add_argument("--history", default=str(config.ROOT / "history" / "picks.csv"))
     ap.add_argument("--no-telegram", action="store_true")
     a = ap.parse_args(argv)
+    if a.demo and a.history == ap.get_default("history"):   # 가짜 자료가 실제 추천 기록에 섞이지 않게
+        a.history = str(Path(a.cache) / "demo_picks.csv")
 
     t0 = time.time()
     cfg = config.load()

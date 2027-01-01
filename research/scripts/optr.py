@@ -1,0 +1,10 @@
+import pandas as pd,numpy as np
+pd.set_option("display.width",230);R=pd.read_pickle("opt.pkl");print(len(R),"전후 순위상관 %.2f"%R["전"].corr(R["후"],method="spearman"))
+sh=lambda x:print(x.round(1).to_string(index=False))
+print("전체기간 상위");sh(R.sort_values("연",ascending=False).head(12))
+print("20년까지 상위 12");t=R.sort_values("전",ascending=False).head(12);sh(t)
+for k in(10,50,200):t=R.nlargest(k,"전");print("전 상위",k,"→ 후 평균 %.1f 낙폭 %.0f 연 %.1f"%(t["후"].mean(),t["후낙폭"].mean(),t["연"].mean()))
+print("전체 평균 후 %.1f"%R["후"].mean(),"신호없음 후 %.1f"%R[R["신호"]=="신호없음"]["후"].mean())
+for c in("점수","순위","신호","MA","익절","보유","종목"):print(R.groupby(c)[["연","낙폭","전","후","후낙폭"]].mean().round(1).to_string())
+q=R[(R["점수"]==3)&(R["신호"].isin(["RSI2<10","RSI2<5","RSI2<15","RSI3<20","RSI3<10","신호없음"]))];print(q.pivot_table(index=["신호","MA"],columns=["종목","순위"],values="연").round(1).to_string());print(q.pivot_table(index="익절",columns="보유",values="연").round(1).to_string());print(q.pivot_table(index="익절",columns="보유",values="후").round(1).to_string())
+u=R[R["신호"].str.startswith("UT")];print(u.pivot_table(index="신호",columns="점수",values="연").round(1).to_string());print(u.groupby("신호")[["전","후","건수"]].mean().round(1).to_string());print("UT 최고");sh(u.nlargest(3,"연"))

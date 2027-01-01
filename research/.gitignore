@@ -1,0 +1,16 @@
+# 연구 코드가 받아 오거나 만들어 내는 자료. 코드만 저장소에 올린다
+scripts/*.pkl
+scripts/*.npz
+scripts/*.json
+!scripts/sector.json
+scripts/*.csv
+scripts/etf/
+scripts/m1s/
+scripts/m5/
+scripts/m5s/
+scripts/m5kr/
+scripts/kr60/
+scripts/bn5/
+scripts/mdl/
+scripts/ext/
+scripts/shot/

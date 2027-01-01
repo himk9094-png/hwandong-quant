@@ -1,0 +1,5 @@
+import warnings;warnings.filterwarnings("ignore")
+s=open("trade.py").read();exec(s[:s.index("M=S.reb_days")])
+f=lambda k:np.asarray(m[k],dtype=np.float32)
+np.savez("hl.npz",hro=f("hro"),lro=f("lro"),close=f("close"),open=f("open"),ls=(np.asarray(m["listing_state"])[:len(d)]>0))
+h=np.asarray(m["hro"],dtype=float);print("hro 예",np.nanpercentile(h,[0,1,50,99,100]),"lro",np.nanpercentile(np.asarray(m["lro"],dtype=float),[0,1,50,99,100]))

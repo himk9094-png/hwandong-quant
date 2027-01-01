@@ -1,6 +1,7 @@
 cache/
 __pycache__/
 *.pyc
+store/
 docs/data/latest.json
 docs/coin.json
 docs/coinhist.json
