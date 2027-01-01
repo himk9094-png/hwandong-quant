@@ -14,8 +14,8 @@ function draw(L){
   function add(t){var f=el("div","table-frame");f.tabIndex=0;f.appendChild(t);L.appendChild(f)}
   function row(t,c){var r=el("tr");c.forEach(function(x){r.appendChild(x)});t.appendChild(r)}
   L.appendChild(el("div","sec","50:50 모의투자"));
-  var d=el("p","desc");d.innerHTML="<b>실제 주문은 없습니다.</b> "+won(1)+"으로 "+dd(J.from)+(on?"에 시작했습니다.":" 시가부터 시작합니다.")+
-    "<br><b>주식 절반</b>: 슈퍼퀄리티 상위 60종목 중 52주 고점에서 가장 많이 떨어진 20종목. 매달 첫 거래일 교체, +20% 익절, 5~10월은 현금."+
+  var d=el("p","desc");d.innerHTML="<b>실제 주문은 없습니다.</b> "+won(1)+"으로 "+dd(J.from)+(on?"에 시작했습니다.":" 시가부터 시작합니다.");L.appendChild(d);d=el("p","desc");d.innerHTML=
+    "<b>주식 절반</b>: 슈퍼퀄리티 상위 60종목 중 52주 고점에서 가장 많이 떨어진 20종목. 매달 첫 거래일 교체, +20% 익절, 5~10월은 현금."+
     "<br><b>이더 절반</b>: 2시간봉 UT 신호(키값 11)로 사고팝니다. 25%씩 나눠 사고 숏은 없습니다."+
     "<br>매달 첫 거래일에 다시 반반으로 맞춥니다.";L.appendChild(d);
   var t=table(["계좌","평가액","최대낙폭","백테스트"],"scrollt");

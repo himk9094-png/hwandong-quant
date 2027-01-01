@@ -1,13 +1,13 @@
 /* 목록 탭 위의 '이 탭대로 샀다면' 백테스트 카드. 데이터 = tabperf.json (매일 밤 collect 작업이 갱신). */
 (function(){
 "use strict";
-var J=null,loading=false,err=false,KEY="hq_tp_open",FJ=null,floading=false,ferr=false;
+var J=null,loading=false,err=false,KEY="hq_tp_open2",FJ=null,floading=false,ferr=false;
 var ALLMKT={total:1,value:1,quality:1,mom:1,mf:1};
 var COL=["var(--l1)","var(--l3)","var(--l2)","var(--l4)","var(--l5)"],GREY="var(--mut)";
 function colr(L,i){return L.b?GREY:COL[i%COL.length]}
 function X(){return window.HQ}
 function pc(v,sign){return v==null?"–":(sign&&v>0?"+":"")+v.toFixed(1)+"%"}
-function isOpen(){try{return localStorage.getItem(KEY)!=="0"}catch(e){return true}}
+function isOpen(){try{return localStorage.getItem(KEY)==="1"}catch(e){return false}}
 function setOpen(v){try{localStorage.setItem(KEY,v?"1":"0")}catch(e){}}
 function chart(lines,M){
   var W=600,H=230,pl=70,pr=8,pt=12,pb=32,ns="http://www.w3.org/2000/svg",lo=Infinity,hi=-Infinity;
@@ -47,7 +47,7 @@ function card(k){
   box.appendChild(sm);
   var body=el("div");body.style.marginTop="8px";
   body.appendChild(chart(T.lines,T.months||J.months));
-  if(note){var nt=el("div","small",note);nt.style.color="var(--acc)";body.appendChild(nt)}
+  if(note){var nt=el("div","small",note);nt.style.color="var(--warn)";body.appendChild(nt)}
   var tb=el("table","scrollt");tb.style.marginTop="6px";var hr=el("tr");["","연수익","최대낙폭"].concat(ys.map(function(q){return q.slice(2)+"년"})).forEach(function(h){hr.appendChild(el("th",null,h))});tb.appendChild(hr);
   T.lines.forEach(function(Ln,i){var tr=el("tr"),yy=Ln.y||{};var td=el("td");var sw=el("span");sw.style.cssText="display:inline-block;width:12px;height:0;border-top:3px "+(Ln.b?"dotted ":"solid ")+colr(Ln,i)+";margin-right:6px;vertical-align:middle";td.appendChild(sw);var nm=Ln.name.match(/^(.*?)\s*(?:\((.*)\))?$/);td.appendChild(document.createTextNode(nm[1]));if(nm[2])td.appendChild(el("div","small",nm[2]));tr.appendChild(td);
     [[Ln.cagr,0],[Ln.mdd,0]].concat(ys.map(function(q){return [yy[q],1]})).forEach(function(v,j){tr.appendChild(el("td",j===1?"":cls(v[0]),pc(v[0],!!v[1])))});tb.appendChild(tr)});

@@ -5,6 +5,7 @@ var X=window.HQ,el=X.el,num=X.num,cls=X.cls;
 var KEY="hq_small_v1",J=null,loading=false,err=false;
 var takeProfits=[];
 var st={b:"S",f:"Q",n:20,r:1,s:3,v:"now",tp:0,red:1,sl:0};
+var optOpen=false;        // 조건 칸 펼침
 var BG={};               // 소형주 외 구간의 결과(grid/<구간>.json), 고를 때 받음
 var SL={},slOn=false;   // 손절별 결과(stoploss/<손절>.json), 고를 때 받음
 try{var sv=JSON.parse(localStorage.getItem(KEY)||"null");if(sv)Object.keys(st).forEach(function(k){if(sv[k]!=null)st[k]=sv[k]})}catch(e){}
@@ -63,25 +64,18 @@ function table(cols,rows,onclick){
 
 // ---------------------------------------------------------------- 종목 카드
 function card(c,i,o,snap){
-  var b=el("button","card");b.type="button";
-  var a=el("div","row1");a.appendChild(el("span","rk",i+1));a.appendChild(el("span","nm",o.n));
-  if(o.risk)a.appendChild(el("span","chip","🟡 희석"));
-  if(o.red&1)a.appendChild(el("span","chip listing-risk-badge","🔴 상장폐지 위험"));
-  if(o.red&2)a.appendChild(el("span","chip listing-risk-badge","🔴 거래정지 공시"));
-  if(o.red&4)a.appendChild(el("span","chip listing-risk-badge","🔴 경고 공시"));
-  if(o.g&1)a.appendChild(el("span","chip listing-risk-badge","🔴 1,000원 미만"));
-  if(o.g&2)a.appendChild(el("span","chip listing-risk-badge","🔴 시총 퇴출 기준 미달"));
-  if(o.halt)a.appendChild(el("span","chip st","거래 없음"));
-  a.appendChild(el("span","px",o.px!=null?num(o.px):"–"));
-  if(snap==="q"&&o.since!=null)a.appendChild(el("span","chg "+cls(o.since),pc(o.since,true)));
-  b.appendChild(a);
-  b.appendChild(el("div","sub",c+" · 시총 "+num(o.cap)+"억"+(o.fin?" · 재무 "+o.fin:"")));
-  var m=el("div","mets");
-  [["PBR",o.pbr!=null?o.pbr.toFixed(2):"–"],["PER",o.per!=null?o.per.toFixed(1):"–"],["PCR",o.pcr!=null?o.pcr.toFixed(1):"–"],["GP/A",o.gpa!=null?o.gpa.toFixed(0)+"%":"–"],["F",o.f+"/3"],["12개월",pc(o.mom,true)]].forEach(function(x){var s=el("span","met",x[0]);s.appendChild(el("b",null,x[1]));m.appendChild(s)});
-  b.appendChild(m);
-  if(o.risk){var r=el("div","sub","최근 1년 공시: "+o.risk);r.style.color="var(--l1)";b.appendChild(r)}
-  b.onclick=function(){var R=X.BY()[c];if(R)X.openSheet(R);else window.open("https://m.stock.naver.com/domestic/stock/"+c+"/total","_blank","noopener")};
-  return b;
+  var T=[];
+  if(o.risk)T.push(["희석","warn"]);
+  if(o.red&1)T.push(["상장폐지 위험","bad"]);
+  if(o.red&2)T.push(["거래정지 공시","bad"]);
+  if(o.red&4)T.push(["경고 공시","bad"]);
+  if(o.g&1)T.push(["1,000원 미만","bad"]);
+  if(o.g&2)T.push(["시총 퇴출 기준 미달","bad"]);
+  if(o.halt)T.push(["거래 없음"]);
+  var q=snap==="q"&&o.since!=null;
+  return X.line({rk:i+1,name:o.n,tags:T,e1:o.px!=null?num(o.px):"–",e2:q?pc(o.since,true):num(o.cap)+"억",c2:q?cls(o.since):"",
+    sub:["PBR "+(o.pbr!=null?o.pbr.toFixed(2):"–")+"  PER "+(o.per!=null?o.per.toFixed(1):"–")+"  GP/A "+(o.gpa!=null?o.gpa.toFixed(0)+"%":"–")+"  F "+o.f+"/3",o.risk?["최근 1년 공시: "+o.risk,"warn"]:""],
+    go:function(){var R=X.BY()[c];if(R)X.openSheet(R);else window.open("https://m.stock.naver.com/domestic/stock/"+c+"/total","_blank","noopener")}});
 }
 
 // ---------------------------------------------------------------- 화면
@@ -126,25 +120,28 @@ function draw(L){
     var preset=el("button","tgl","초소형주 · 매월 10종목 · 익절 20% 설정");preset.type="button";
     preset.onclick=function(){Object.assign(st,{b:"S",f:"M",n:10,r:0,red:1,tp:20,s:0});keep();X.render()};L.appendChild(preset);
   }else L.appendChild(d);
-  if(J.bands)L.appendChild(seg("대상",J.bands.map(function(x){return [x.k,x.l]}),"b"));
-  L.appendChild(seg("리밸런싱",st.b==="S"?[["Q","분기"],["M","매월"],["W","매주"]]:[["Q","분기"],["M","매월"]],"f"));
-  L.appendChild(seg("종목 수",[[10,"10"],[20,"20"],[30,"30"]],"n"));
-  L.appendChild(seg("🟡 희석 공시 종목",[[1,"빼기"],[0,"포함"]],"r"));
+  var O=el("details","opts"),sm=el("summary"),FL={Q:"분기",M:"매월",W:"매주"};O.open=optOpen;
+  sm.appendChild(el("b",null,[BD.l,FL[st.f]+" 교체",st.n+"종목",st.tp?"익절 "+st.tp+"%":"",sl?"손절 "+sl+"%":"",st.r?"":"희석 포함",hasRed&&!st.red?"위험 포함":""].filter(Boolean).join(", ")));
+  var sw=el("i",null,optOpen?"닫기":"조건 바꾸기");sm.appendChild(sw);O.appendChild(sm);O.addEventListener("toggle",function(){optOpen=O.open;sw.textContent=optOpen?"닫기":"조건 바꾸기"});L.appendChild(O);
+  if(J.bands)O.appendChild(seg("대상",J.bands.map(function(x){return [x.k,x.l]}),"b"));
+  O.appendChild(seg("리밸런싱",st.b==="S"?[["Q","분기"],["M","매월"],["W","매주"]]:[["Q","분기"],["M","매월"]],"f"));
+  O.appendChild(seg("종목 수",[[10,"10"],[20,"20"],[30,"30"]],"n"));
+  O.appendChild(seg("🟡 희석 공시 종목",[[1,"빼기"],[0,"포함"]],"r"));
 
-  if(hasRed)L.appendChild(seg("🔴 상장폐지·거래정지·경고 공시",[[1,"빼기"],[0,"포함"]],"red"));
-  if(st.red)L.appendChild(el("p","desc","상장폐지·거래정지 공시와 경고 공시(불성실공시법인 지정·예고, 횡령·배임, 감사의견, 관리종목, 1년간)는 다음 거래일부터 신규 편입을 막고 보유분은 거래 가능한 첫 시가에 매도합니다. 정지 중인 평가액은 재투자하지 않습니다."));
-  if(J.floor){var fl=J.floor;L.appendChild(el("p","desc","직전 종가 1,000원 미만과 시총 퇴출 기준에 걸리는 종목은 항상 뺍니다. 지금 기준(코스닥 "+fl.kosdaq.cap+"억·코스피 "+fl.kospi.cap+"억)에 못 미치는 종목이 코스닥 하위 "+fl.kosdaq.pct+"%·코스피 하위 "+fl.kospi.pct+"%라서, 백테스트에서는 과거에도 같은 순위까지 뺐습니다."))}
-  if(takeProfits.length>1)L.appendChild(seg("종목별 익절",takeProfits.map(function(tp){return [tp,tp?tp+"%":"없음"]}),"tp"));
-  if(st.tp)L.appendChild(el("p","desc","종가가 평균 매입가보다 "+st.tp+"% 이상 오르면 다음 거래 가능 시가에 전량 매도합니다. 매도 대금은 다음 리밸런싱까지 현금으로 둡니다."));
+  if(hasRed)O.appendChild(seg("🔴 상장폐지·거래정지·경고 공시",[[1,"빼기"],[0,"포함"]],"red"));
+  if(st.red)O.appendChild(el("p","desc","상장폐지·거래정지 공시와 경고 공시(불성실공시법인 지정·예고, 횡령·배임, 감사의견, 관리종목, 1년간)는 다음 거래일부터 신규 편입을 막고 보유분은 거래 가능한 첫 시가에 매도합니다. 정지 중인 평가액은 재투자하지 않습니다."));
+  if(J.floor){var fl=J.floor;O.appendChild(el("p","desc","직전 종가 1,000원 미만과 시총 퇴출 기준에 걸리는 종목은 항상 뺍니다. 지금 기준(코스닥 "+fl.kosdaq.cap+"억·코스피 "+fl.kospi.cap+"억)에 못 미치는 종목이 코스닥 하위 "+fl.kosdaq.pct+"%·코스피 하위 "+fl.kospi.pct+"%라서, 백테스트에서는 과거에도 같은 순위까지 뺐습니다."))}
+  if(takeProfits.length>1)O.appendChild(seg("종목별 익절",takeProfits.map(function(tp){return [tp,tp?tp+"%":"없음"]}),"tp"));
+  if(st.tp)O.appendChild(el("p","desc","종가가 평균 매입가보다 "+st.tp+"% 이상 오르면 다음 거래 가능 시가에 전량 매도합니다. 매도 대금은 다음 리밸런싱까지 현금으로 둡니다."));
   if(slCan){
-    L.appendChild(seg("종목별 손절",[[0,"없음"]].concat(stops.map(function(k){return [k,"-"+k+"%"]})),"sl"));
-    if(sl)L.appendChild(el("p","desc","종가가 평균 매입가보다 "+sl+"% 이상 내리면 다음 거래 가능 시가에 전량 매도합니다. 매도 대금은 다음 리밸런싱까지 현금으로 두고, 그때 다시 순위에 들면 또 삽니다. 시가가 더 내려서 열리면 손실은 "+sl+"%보다 커집니다."));
+    O.appendChild(seg("종목별 손절",[[0,"없음"]].concat(stops.map(function(k){return [k,"-"+k+"%"]})),"sl"));
+    if(sl)O.appendChild(el("p","desc","종가가 평균 매입가보다 "+sl+"% 이상 내리면 다음 거래 가능 시가에 전량 매도합니다. 매도 대금은 다음 리밸런싱까지 현금으로 두고, 그때 다시 순위에 들면 또 삽니다. 시가가 더 내려서 열리면 손실은 "+sl+"%보다 커집니다."));
     if(sl&&!slOn){
       if(SL[sl].err){X.retry(L,"손절 결과를 불러오지 못했습니다.",function(){delete SL[sl]})}
       else L.appendChild(el("p","desc","손절 "+sl+"% 결과를 불러오는 중…"));
       return;
     }
-  }else if(!season&&stops.length&&st.sl)L.appendChild(el("p","desc","손절은 '소형주 · 🔴 빼기'에서만 계산합니다. 아래 숫자에는 손절이 들어가지 않았습니다."));
+  }else if(!season&&stops.length&&st.sl)O.appendChild(el("p","desc","손절은 '소형주 · 🔴 빼기'에서만 계산합니다. 아래 숫자에는 손절이 들어가지 않았습니다."));
 
   if(!ready){
     if(BG[st.b].err)X.retry(L,"이 구간의 결과를 불러오지 못했습니다.",function(){delete BG[st.b]});
@@ -157,21 +154,21 @@ function draw(L){
   }
 
   // 성과 표
-  L.appendChild(el("div","sec",BD.l+" 전략별 성과 · "+FQ[st.f]+" "+st.n+"종목 · 🟡"+(st.r?"빼기":"포함")+(hasRed?" · 🔴"+(st.red?"빼기":"포함"):"")+(st.tp?" · 익절 "+st.tp+"%":"")+(sl?" · 손절 -"+sl+"%":"")));
+  L.appendChild(el("div","sec","전략별 성과"));
   var rows=ord.map(function(k){var g=row(k,st.f,st.n,st.r);if(!g)return null;var y=g.y||{};
-    return {key:k,on:k===s,bold:k===99,cells:[nm(k),pc(g.cagr),pc(g.mdd),pc(y[Y0],true),pc(y[Y1],true),pc(g.cost)],cls:{1:cls(g.cagr),3:cls(y[Y0]),4:cls(y[Y1])}}}).filter(Boolean);
+    return {key:k,on:k===s,bold:k===99,cells:[nm(k),pc(g.cagr),pc(g.mdd),pc(y[Y0],true),pc(y[Y1],true)],cls:{1:cls(g.cagr),3:cls(y[Y0]),4:cls(y[Y1])}}}).filter(Boolean);
   L.appendChild(el("div","small","전체 기간 "+J.start+" ~ "+gridEnd));
-  L.appendChild(table(["전략","연복리","최대낙폭",yl(Y0),yl(Y1),"비용/년"],rows,function(k){st.s=k;keep();X.render()}));
-  L.appendChild(el("div","small","줄을 누르면 아래 곡선·종목이 그 전략으로 바뀝니다. "+yl(Y0)+"은 "+gridEnd.slice(5).replace("-","/")+"까지. 비용 = 수수료+세금+슬리피지(계좌 대비 연간)."));
+  L.appendChild(table(["전략","연복리","최대낙폭",yl(Y0),yl(Y1)],rows,function(k){st.s=k;keep();X.render()}));
+  L.appendChild(el("div","small","줄을 누르면 아래 곡선·종목이 그 전략으로 바뀝니다. "+yl(Y0)+"은 "+gridEnd.slice(5).replace("-","/")+"까지입니다."));
   var g=row(s,st.f,st.n,st.r);
-  var dd=el("p","desc");dd.style.marginTop="8px";dd.innerHTML="<b>"+nm(s)+"</b> — "+(J.desc[String(s)]||"");L.appendChild(dd);
+  var dd=el("p","desc");dd.style.marginTop="8px";dd.innerHTML="<b>"+nm(s)+"</b>: "+(J.desc[String(s)]||"")+(g?" 거래 비용은 1년에 계좌의 "+pc(g.cost)+"입니다.":"");L.appendChild(dd);
 
   // 곡선
   var co=row(99,st.f,st.n,st.r),b0=row(0,st.f,st.n,st.r),lines=[];
   if(g)lines.push({name:nm(s),c:g.c,col:"var(--l1)",cagr:g.cagr,w:2.5});
   if(co&&s!==99)lines.push({name:"7전략 동일비중",c:co.c,col:"var(--l2)",cagr:co.cagr});
   if(b0&&s!==0)lines.push({name:"초소형주(비교)",c:b0.c,col:"var(--mut)",cagr:b0.cagr,dash:"4 4",w:1.5});
-  L.appendChild(el("div","sec","자산 곡선 (1 = 시작, 로그 눈금)"));L.appendChild(chart(lines));
+  L.appendChild(el("div","sec","수익 곡선"));L.appendChild(chart(lines));
 
   // 연도별
   if(g){
@@ -180,7 +177,7 @@ function draw(L){
     L.appendChild(table(["연도",nm(s),"7전략","초소형주"],ys.map(function(y){var a=g.y[y],c2=co&&co.y[y],d0=b0&&b0.y[y];return {cells:[y,pc(a,true),s===99?"·":pc(c2,true),pc(d0,true)],cls:{1:cls(a),2:cls(c2),3:cls(d0)}}})));
     L.appendChild(el("div","small","2016년은 4월부터, "+J.asof.slice(0,4)+"년은 "+J.asof.slice(5).replace("-","/")+"까지."));
     // 리밸런싱 빈도 × 🟡
-    L.appendChild(el("div","sec","리밸런싱 빈도 · 🟡 빼기 효과 ("+nm(s)+", "+st.n+"종목)"));
+    L.appendChild(el("div","sec","교체 주기별 비교"));
     L.appendChild(table(["빈도","🟡 포함","🟡 빼기","비용/년"],(st.b==="S"?["Q","M","W"]:["Q","M"]).map(function(f){var a0=row(s,f,st.n,0),a1=row(s,f,st.n,1);
       return {on:f===st.f,cells:[FQ[f],a0?pc(a0.cagr)+" · "+pc(a0.mdd):"–",a1?pc(a1.cagr)+" · "+pc(a1.mdd):"–",a1?pc(a1.cost):"–"],cls:{}}})));
     L.appendChild(el("div","small","칸 = 연수익 · 최대낙폭. 자주 바꿀수록 비용이 커집니다."));
@@ -189,7 +186,7 @@ function draw(L){
   // 지금 종목
   if(s===99){L.appendChild(el("div","sec","종목"));L.appendChild(el("p","desc","7전략 동일비중은 위 표에서 1~7번 전략을 하나씩 눌러 각 목록을 보세요(겹치는 종목은 합쳐서 삽니다)."));return}
   var Q=J.q,N=J.now;
-  L.appendChild(el("div","sec","종목 · "+nm(s)+" 상위 "+st.n+(st.r?" (🟡 뺌)":"")+(st.red?" (🔴 뺌)":"")));
+  L.appendChild(el("div","sec",nm(s)+" 상위 "+st.n+"종목"));
   L.appendChild(seg("보기",[["now","다음 교체 후보"],["q",(st.tp||sl||st.red?"분기 선정 목록(":"지금 보유(")+Q.date.slice(5).replace("-","/")+" 편입)"]],"v"));
   var S=st.v==="q"?Q:N,LB=S.lists[st.b]||(st.b==="S"&&S.lists["3"]?S.lists:{}),list=((LB[String(s)]||{})[String(st.r+2*st.red)]||[]).slice(0,st.n);
   var info=el("p","desc");

@@ -13,7 +13,7 @@ function draw(L){
   function bt(z){return z?td("연 "+z.cagr.toFixed(1)+"%","낙폭 "+z.mdd.toFixed(0)+"%"):td("–")}
   var both=J.acc[0],G=both.log,on=!!J.start;
   L.appendChild(el("div","sec",J.name+" 낮밤 모의투자"));
-  var d=el("p","desc");d.innerHTML="<b>실제 주문은 없습니다.</b> 계좌마다 "+won(1)+"으로 "+(on?dd(J.start)+"에 시작했습니다.":"새해 첫 거래일 시가부터 시작합니다.")+"<br><b>낮</b>: 간밤 S&amp;P500이 0.5% 넘게 내렸으면 시가에 사서 종가에 팝니다.<br><b>밤</b>: 금요일만 빼고 종가에 사서 다음 거래일 시가에 팝니다.";L.appendChild(d);
+  var d=el("p","desc");d.innerHTML="<b>실제 주문은 없습니다.</b> 계좌마다 "+won(1)+"으로 "+(on?dd(J.start)+"에 시작했습니다.":"새해 첫 거래일 시가부터 시작합니다.");L.appendChild(d);d=el("p","desc");d.innerHTML="<b>낮</b>: 간밤 S&amp;P500이 0.5% 넘게 내렸으면 시가에 사서 종가에 팝니다.<br><b>밤</b>: 금요일만 빼고 종가에 사서 다음 거래일 시가에 팝니다.";L.appendChild(d);
   var t=table(["계좌","평가액","최대낙폭","백테스트"]);
   J.acc.forEach(function(a){var r=el("tr");
     r.appendChild(td(a.name,on?(a.held?"보유 중":"현금"):"시작 전"));r.appendChild(td(won(a.v),pc(a.v-1),"",cls(a.v-1)));

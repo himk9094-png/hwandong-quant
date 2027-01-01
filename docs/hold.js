@@ -68,52 +68,34 @@ function sorter(k){
 // ---------------------------------------------------------------- 화면
 function render(L){
   var H=list(),C=calc(H),T=C.T,M=X.meta()||{};
-  var d=el("p","desc");d.innerHTML="실제 보유 종목. 가격은 <b>"+(M.asof||"")+" 종가</b> 기준입니다(장중 실시간 아님). 수량·평단은 <b>이 폰 브라우저에만</b> 저장되니 가끔 백업하세요.";L.appendChild(d);
-  var bar=el("div","pfbar");
-  [["수량·평단 편집",function(){edit(null)}],["백업·복원",backup]].forEach(function(x){var b=el("button","tgl",x[0]);b.type="button";b.onclick=x[1];bar.appendChild(b)});
-  L.appendChild(bar);
   if(!H.length){L.appendChild(el("div","empty","보유 종목이 없습니다. '수량·평단 편집'에서 추가하거나 종목 상세 화면의 '보유 종목에 추가'를 누르세요."));syncNote(L,H);return}
 
-  var s=el("div","card hsum");
-  s.appendChild(el("div","small","평가금액"+(T.noq?" · 수량 미입력 "+T.noq+"종목 제외":"")));
-  s.appendChild(el("div","big",T.val?won(T.val):"–"));
+  var s=el("div","hsum");
+  s.appendChild(el("div","small","내 보유 주식"+(T.val&&T.noq?" (수량 안 넣은 "+T.noq+"종목 제외)":"")));
+  s.appendChild(el("div","big",T.val?won(T.val):H.length+"종목"));
   var pl=T.valc-T.cost;
   if(T.cost)s.appendChild(el("div","hpl "+cls(pl),"평가손익 "+won(pl,1)+" ("+F.sp(pl/T.cost*100)+")"));
   else s.appendChild(el("div","small",T.val?"평단을 넣으면 손익이 계산됩니다.":"수량을 넣으면 평가금액이 계산됩니다."));
-  var m=el("div","mets");
-  met(m,"매입",T.cost?won(T.cost):"–");
-  var prev=T.val-T.day;met(m,"전일 대비",T.val?won(T.day,1)+" ("+F.sp(prev?T.day/prev*100:0)+")":"–",cls(T.day));
-  met(m,"종목",H.length+"개");
-  s.appendChild(m);
+  var prev=T.val-T.day;if(T.val)s.appendChild(el("div","small "+cls(T.day),"전일 대비 "+won(T.day,1)+" ("+F.sp(prev?T.day/prev*100:0)+")"));
   if(T.noa)s.appendChild(el("div","small","평단 미입력 "+T.noa+"종목은 손익에서 뺐습니다."));
   L.appendChild(s);
+  var bar=el("div","pfbar");bar.style.margin="12px 0 8px";
+  [["수량·평단 편집",function(){edit(null)}],["백업·복원",backup]].forEach(function(x){var b=el("button","tgl",x[0]);b.type="button";b.onclick=x[1];bar.appendChild(b)});
+  L.appendChild(bar);
 
   var so=el("select");SORTS.forEach(function(o){var x=el("option",null,o[1]);x.value=o[0];so.appendChild(x)});so.value=sortK;
   so.onchange=function(){sortK=so.value;X.render()};
-  var sr=el("label","pff");sr.appendChild(el("span",null,H.length+"종목 · 누르면 상세"));sr.appendChild(so);L.appendChild(sr);
+  var sr=el("label","pff");sr.appendChild(el("span",null,(+(M.asof||"").slice(5,7))+"월 "+(+(M.asof||"").slice(8))+"일 종가"));sr.appendChild(so);L.appendChild(sr);
   C.rows.slice().sort(sorter(sortK)).forEach(function(o){L.appendChild(card(o))});
+  L.appendChild(el("p","small","수량과 평단은 이 폰에만 저장됩니다. 가끔 백업해 두세요."));
   syncNote(L,H);
 }
 function card(o){
-  var r=o.r,b=el("button","card hcard");b.type="button";
-  var a=el("div","row1");a.appendChild(el("span","nm",o.name));
-  a.appendChild(el("span","px",o.px?num(o.px):"–"));
-  a.appendChild(el("span","chg "+cls(r&&r.chg),r&&r.chg!=null?(r.chg>0?"+":"")+r.chg.toFixed(2)+"%":"–"));
-  b.appendChild(a);
-  b.appendChild(el("div","sub",o.q?fq(o.q)+"주"+(o.a?" · 평단 "+num(o.a,o.a%1?1:0)+"원":" · 평단 미입력")+(o.val?" · 평가 "+won(o.val):"")+(o.w!=null?" · 비중 "+o.w.toFixed(0)+"%":""):"수량 미입력 — 눌러서 입력"));
-  var m=el("div","mets");
-  if(o.ret!=null){met(m,"수익률",F.sp(o.ret),cls(o.ret));met(m,"손익",won(o.pl,1),cls(o.pl))}
-  if(r){met(m,"종합",F.s(r.total));if(r.mf!=null)met(m,"마법공식",r.mf+"위");met(m,"RSI",F.i(r.rsi));met(m,"52주고점",F.sp(r.hi52),cls(r.hi52))}
-  if(m.children.length)b.appendChild(m);
-  if(r&&(r.sig||r.st)){
-    var cw=el("div","mets");
-    (r.sig||"").split("|").filter(Boolean).forEach(function(s){cw.appendChild(el("span","chip",s))});
-    (r.st||"").split("|").filter(Boolean).forEach(function(s){cw.appendChild(el("span","chip st",s))});
-    b.appendChild(cw);
-  }
-  if(!r)b.appendChild(el("div","small","오늘 계산 대상에 없음(시총 300억·거래대금 2억 미만, 거래정지 등) — 가격·지표 없음"));
-  b.onclick=function(){if(r&&o.q)X.openSheet(r);else edit({code:o.h.c,name:o.name})};
-  return b;
+  var r=o.r,c=r?r.chg:null,own=o.val!=null;
+  return X.line({name:o.name,tags:r&&r.nsig>0?[["매수신호"]]:[],
+    sub:[o.q?fq(o.q)+"주"+(o.a?", 평단 "+num(o.a,o.a%1?1:0)+"원":""):"수량을 넣으려면 누르세요",r?"":"오늘 계산 대상이 아니라 가격이 없습니다(소형·거래정지 등)"],
+    e1:own?won(o.val):o.px?num(o.px)+"원":"–",e2:o.ret!=null?F.sp(o.ret)+" ("+won(o.pl,1)+")":X.chgText(c),c2:cls(o.ret!=null?o.ret:c),
+    go:function(){if(r&&o.q)X.openSheet(r);else edit({code:o.h.c,name:o.name})}});
 }
 function syncNote(L,H){
   var M=X.meta()||{},mine=load(),p=el("p","small");p.style.margin="14px 2px";
