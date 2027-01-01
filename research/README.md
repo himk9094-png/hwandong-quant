@@ -23,6 +23,18 @@ python trade.py                                                 # 잘 도는지 
 - `fut2.py`와 `hf.py`가 쓰던 옛 `fut.py`는 나중에 같은 이름의 국내 선물 코드로 덮어써졌다. 미국 선물을 다시 볼 때는 `fut80.py`를 쓴다.
 - 리눅스에서 돌렸다. 윈도우에서는 여러 프로세스를 쓰는 파일(`multiprocessing`)이 멈출 수 있다. 그때는 WSL에서 돌린다.
 
+## 자주 볼 전략을 처음부터 끝까지 돌리는 순서
+
+| 전략 | 순서 |
+|---|---|
+| 강화 슈퍼퀄리티 | `bkprep` → `hlprep` → `pred3` → `panic3` → `sleeves` → `sqprep` → `combo` → `combo2` → `combo3` → `robust` |
+| 50:50 (위에 이어서) | `utd.mjs` → `utk.mjs` → `nok` → `coinmix` → `coinmix2` → `chk50` |
+| 반도체 낮밤 | `etfget` `etfget2` `usget` → `etf3` → `etf4` → `etf6` → `etf7` |
+| 소형 슈퍼가치 스윙 | `fs` → `sw` → `sw2` → `opt` |
+| 급락날 역추세 | `bkprep` → `hlprep` → `pred3` → `rsi` → `panic` → `panic2` → `panic3` |
+
+앱에 실제로 쓰는 계산은 여기가 아니라 `backtest/mix50.py`와 `backtest/daynight.py`다.
+
 ## 새 시험을 더할 때
 
 1. 새 파일로 만든다. Claude Code는 `research/claude/`, Antigravity는 `research/gemini/` 아래에 둔다.
