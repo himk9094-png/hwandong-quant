@@ -41,5 +41,17 @@ git worktree add ../hwandong-gemini -b gemini/주제
 
 ## 제미나이를 부르는 두 가지 방법
 
-- **읽고 답하기만 할 때**: `python tools/ask_gemini.py review|verify|ideas|design "내용"`. Claude Code가 직접 부른다. 먼저 터미널에서 `agy`를 한 번 켜 로그인해 둔다. 이 방식에서 허락이 필요한 명령은 조용히 건너뛰므로 코드를 돌리는 일은 맡기지 않는다. `--dangerously-skip-permissions`는 쓰지 않는다.
+- **읽고 답하기만 할 때**: `python tools/ask_gemini.py review|verify|ideas|plan|design "내용"`. Claude Code가 직접 부른다. 먼저 터미널에서 `agy`를 한 번 켜 로그인해 둔다. 이 방식에서 허락이 필요한 명령은 조용히 건너뛰므로 코드를 돌리는 일은 맡기지 않는다. `--dangerously-skip-permissions`는 쓰지 않는다.
 - **코드를 짜고 돌릴 때**: Antigravity 창에서 `../hwandong-gemini` 폴더를 열고 직접 시킨다.
+
+## 처음 시작할 때 Claude Code에 붙여 넣을 말
+
+```
+C:\dev 폴더에 https://github.com/himk9094-png/hwandong-quant 를 받아줘. 이미 있으면 최신으로 맞춰.
+AGENTS.md를 읽고 '준비'와 '검사'를 그대로 해. 이 PC에서 안 되는 것이 있으면 고쳐.
+STRATEGIES.md와 notes 폴더를 다 읽고, python tools/ask_gemini.py plan "틀린 것과 빠진 것을 찾아줘" 로 제미나이에게도 물어봐.
+두 의견을 비교해서 다음에 할 일 세 가지와 내가 정할 것만 짧게 말해줘.
+봇(server, utbot)은 건드리지 말고, 새 전략은 아직 시작하지 마.
+```
+
+다 되면 Claude Code와 Antigravity에서 `C:\dev\hwandong-quant` 폴더를 연다. 그래야 두 AI가 안내문을 자동으로 읽는다.

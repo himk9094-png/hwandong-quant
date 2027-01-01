@@ -1,5 +1,5 @@
 import sys, inspect
-sys.path.insert(0,"../..")
+sys.path[:0]=["../older/engine_1227","../.."]   # 손절이 들어가기 전(2026-12-27) 엔진
 import numpy as np, pandas as pd
 from backtest import smallcap as S, listing_risk as L
 m=S.load();F=S.fundamentals(m);m["risk"]=S.risk_matrix(m);m["cumidx"]=(1+m["ret"]).cumprod()

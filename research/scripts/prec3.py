@@ -1,6 +1,6 @@
 """거래정지 '전조' 공시(불성실공시·횡령배임·감사의견·관리종목)를 걸렀을 때 초소형 10종목 매월 전략."""
 import sys, re, glob
-sys.path.insert(0, "../..")
+sys.path[:0]=["../older/engine_1227","../.."]   # 손절이 들어가기 전(2026-12-27) 엔진
 import numpy as np, pandas as pd
 src = open("bt10.py", encoding="utf-8").read()
 head = src[:src.index('base = S.reb_days(dates, "M")')]

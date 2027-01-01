@@ -11,7 +11,7 @@ def sim(x,p,st,cost=.00115):
     return pd.Series(eq,x.index[i0:]),n,inn/len(eq)
 def f(s):y=(s.index[-1]-s.index[0]).days/365.25;return "%5.1f/%4.0f"%(((s.iloc[-1]/s.iloc[0])**(1/y)-1)*100,(s/s.cummax()-1).min()*100)
 H=fr(pickle.load(open("kr60/d.pkl","rb"))["069500"],"4h");import re,urllib.request
-_t=urllib.request.urlopen(urllib.request.Request("https://fchart.stock.naver.com/sise.nhn?symbol=069500&timeframe=day&count=7000&requestType=0",headers={"User-Agent":"Mozilla/5.0"}),timeout=60).read().decode("euc-kr")
+_t=urllib.request.urlopen(urllib.request.Request("https://fchart.stock.naver.com/sise.nhn?symbol=069500&timeframe=day&count=3000&requestType=0",headers={"User-Agent":"Mozilla/5.0"}),timeout=60).read().decode("euc-kr")
 _r=[z.split("|") for z in re.findall(r'data="([^"]+)"',_t)];D=pd.DataFrame([[float(v) for v in z[1:5]] for z in _r],index=pd.to_datetime([z[0] for z in _r]),columns=["open","high","low","close"]);D=D[(D>0).all(axis=1)];print("하루 20%↑ 변동",D.close.pct_change()[lambda z:z.abs()>.13].round(3).to_dict());print("일봉",D.index[0],D.index[-1],len(D))
 st=pd.Timestamp("2024-06-03");print("4시간봉 보유",f(sim(H,None,st)[0]))
 for k in range(1,16):s,n,q=sim(H,ut(H,k),st);print("4h 키",k,f(s),"| ~25.6",f(s[:"2025-06"]),"25.7~",f(s["2025-07":]),"매매",n,"투자%.0f%%"%(q*100))

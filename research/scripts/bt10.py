@@ -1,6 +1,6 @@
 """토스 봇 현재 설정(초소형 10 · 매월 · 종가 +20% 익절 · 🟡포함 · 🔴빼기) 점검용 백테스트."""
 import sys, time, inspect, json
-sys.path.insert(0, "../..")
+sys.path[:0]=["../older/engine_1227","../.."]   # 손절이 들어가기 전(2026-12-27) 엔진
 import numpy as np, pandas as pd
 from backtest import smallcap as S, listing_risk
 t0 = time.time()

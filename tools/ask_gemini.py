@@ -4,6 +4,7 @@
   python tools/ask_gemini.py verify "notes/specs/이름.md"
   python tools/ask_gemini.py ideas  "노는 돈을 굴릴 방법"
   python tools/ask_gemini.py design "홈 화면"
+  python tools/ask_gemini.py plan   "이번 주에 할 일"
 
 AGY_ARGS 환경변수로 옵션을 더 넘길 수 있다(예: --model ...).
 """
@@ -23,6 +24,7 @@ ROLE = {
     "review": "{diff} 관련 원본도 읽고 실제로 잘못될 수 있는 곳만 찾아라. 말투나 취향은 적지 마라.",
     "verify": "아래 전략 규칙과 결과를 의심하며 읽어라. 미래 값이 새는 곳, 비용을 빠뜨린 곳, 표본이 적은 곳, STRATEGIES.md와 어긋나는 곳을 찾아라.",
     "ideas": "STRATEGIES.md를 끝까지 읽어라. 이미 해 본 것과 겹치지 않는 안을 다섯 개 내고, 안마다 규칙, 필요한 자료, 질 것 같은 까닭을 적어라.",
+    "plan": "STRATEGIES.md와 notes/BACKLOG.md를 끝까지 읽고 틀린 것, 빠진 것, 순서를 바꿔야 할 것을 찾아라.",
     "design": "앱을 처음 보는 사람의 눈으로 docs/의 화면을 비평해라. 이미 정한 디자인을 갈아엎지 말고 헷갈리는 곳을 찾아라.",
 }
 
@@ -54,7 +56,11 @@ def main():
         else:
             ROLE[role] = ROLE[role].replace("{diff}", "cache/gemini/changes.diff 에 바뀐 내용이 있다. 못 읽으면 답 첫 줄에 못 읽었다고 적어라.")
     before = git("status", "--porcelain"), git("diff")
-    cmd = [exe, "-p", f"{COMMON}\n{ROLE[role]}\n\n부탁: {ask}", "--print-timeout", "15m", *shlex.split(os.environ.get("AGY_ARGS", ""))]
+    prompt = f"{COMMON}\n{ROLE[role]}\n\n부탁: {ask}"
+    if exe.lower().endswith((".cmd", ".bat")):       # 이런 실행 파일은 여러 줄 글을 첫 줄에서 잘라 먹는다
+        (OUT / "ask.md").write_text(prompt, encoding="utf-8")
+        prompt = "cache/gemini/ask.md 파일을 읽고 거기 적힌 대로 해라. 못 읽으면 못 읽었다고만 답해라."
+    cmd = [exe, "-p", prompt, "--print-timeout", "15m", *shlex.split(os.environ.get("AGY_ARGS", ""))]
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
     ans = r.stdout.strip()
     f = OUT / f"{dt.datetime.now():%m%d-%H%M%S}-{role}.md"

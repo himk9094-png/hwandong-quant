@@ -8,14 +8,17 @@
 git worktree add store origin/data                              # 저장소 맨 위에서 한 번. 국내 시세·재무·공시
 pip install -r requirements.txt pyarrow numba scikit-learn lightgbm
 cd research/scripts                                             # 반드시 이 폴더 안에서
-python etfget.py && python etfget2.py && python usget.py        # 국내·미국 ETF 일봉 (네이버)
-python coinget.py && python c1h.py                              # 코인 일봉·4시간봉·1시간봉 (바이낸스)
-python trade.py
+python etfget.py && python etfget2.py && python usget.py        # 국내·미국 ETF와 미국 주식 일봉 (네이버, 3분)
+python coinget.py && python c1h.py                              # 코인 일봉·4시간봉·1시간봉 (바이낸스, 8분)
+python fund.py                                                  # 코인 펀딩비
+python trade.py                                                 # 잘 도는지 보는 용도 (1분)
 ```
 
 - 많은 파일이 다른 파일의 앞부분을 글자로 읽어 그대로 실행한다(`open("trade.py").read()`). 그래서 **파일 이름과 줄 순서를 바꾸면 다른 파일이 깨진다.** 고칠 때는 새 파일로 복사한다.
 - `.pkl`과 `.npz`는 계산 결과다. 저장소에 없으니 아래 표에서 그 자료를 만드는 파일을 먼저 돌린다. 몇 개는 30분 넘게 걸리고 메모리를 6GB까지 쓴다.
 - 5분봉과 1분봉은 다시 받을 수 없다. 주인이 따로 받은 `hwandong-minute-data.zip`을 풀고 `python minute_load.py <폴더>`를 돌린다.
+- 2026-12-20과 12-27의 초소형 연구(`bt10`, `tp10`과 거기서 이어지는 파일)는 손절 기능이 들어가기 전 엔진에 맞춰져 있어 `older/engine_1227/`을 쓴다. 지금 엔진으로 다시 볼 때는 새로 짠다.
+- 네이버 일봉은 한 번에 3,000일까지만 준다. 2014년 10월부터다.
 - `fut2.py`, `fut80.py`, `t80.py`, `hf.py`는 `ext/pysystemtrade`에 robcarver17/pysystemtrade 저장소가, `ao.py`는 `ext/wonyotti-viewer`에 워뇨띠 공개 체결 자료가 있어야 한다.
 - `fut2.py`와 `hf.py`가 쓰던 옛 `fut.py`는 나중에 같은 이름의 국내 선물 코드로 덮어써졌다. 미국 선물을 다시 볼 때는 `fut80.py`를 쓴다.
 - 리눅스에서 돌렸다. 윈도우에서는 여러 프로세스를 쓰는 파일(`multiprocessing`)이 멈출 수 있다. 그때는 WSL에서 돌린다.
@@ -26,7 +29,7 @@ python trade.py
 2. 파일 맨 위에 규칙, 기간, 비용을 적는다.
 3. 끝나면 `STRATEGIES.md`에 한 줄을 더한다. 졌어도 적는다.
 
-`older/`는 다른 브랜치에 남아 있던 초소형주 재현·공시 연구 두 개다.
+`older/`에는 다른 브랜치에 남아 있던 초소형주 재현·공시 연구 두 개와, 12-27 엔진이 들어 있다.
 
 ## 파일 목록
 

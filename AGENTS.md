@@ -56,7 +56,7 @@ Claude Code와 Antigravity(제미나이)가 함께 읽는 안내문이다. Antig
 ## 준비
 
 ```bash
-git clone https://github.com/himk9094-png/hwandong-quant.git   # 약 400MB. 한글 없는 경로에 받는다
+git clone https://github.com/himk9094-png/hwandong-quant.git   # 자료까지 약 500MB. 한글 없는 경로에 받는다
 cd hwandong-quant
 git worktree add store origin/data        # 시세·재무·공시. 자료 갱신은 git -C store pull origin data
 pip install -r requirements.txt pyarrow   # 파이썬 3.12 이상, Node 18 이상
