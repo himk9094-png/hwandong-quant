@@ -40,7 +40,7 @@ jobs:
       - name: 초소형주 목록
         run: python -u -m backtest.micro_now
       - name: 조합 봇 신호
-        run: timeout 420 python -u -m backtest.combo_now || echo "::warning::조합 봇 신호 실패(봇은 그날 추세·소형주를 그대로 둔다)"
+        run: timeout 420 python -u -m backtest.combo_now || echo "::warning::조합 봇 신호 실패(봇은 그날 소형주를 그대로 둔다)"
       - name: 올리기
         run: |
           git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
