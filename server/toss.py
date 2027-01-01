@@ -50,6 +50,7 @@ ENV, CFG, TOK, LOG = f"{D}/toss.env", f"{D}/toss.json", f"{D}/toss_token.json", 
 API = os.environ.get("TOSS_API", "https://openapi.tossinvest.com")
 REPO = "himk9094-png/hwandong-quant"
 TAG = "hqtp"                       # clientOrderId prefix: orders made by this script
+NEVER_SELL = frozenset({"015760"})  # 봇이 절대 팔지 않는 종목(주인 지시 2027-01-01): 한국전력. 익절·교체·위험 공시도 예외 없음
 
 _gai = socket.getaddrinfo          # IPv4 first: the allowed IP is the server's IPv4
 
@@ -84,6 +85,10 @@ def cfg() -> dict:
             c.update(plan_v=3, n=10, list="S/0/2", tp=0.20, refill=False,
                      targets=c["targets"][:10] if same_list else [], resize_due=True)
             save(c)
+    # 예전 매도 목록에 남아 있으면 빈자리로 잘못 세어 다른 종목을 더 사게 된다
+    c["exit"] = [s for s in c["exit"] if s not in NEVER_SELL]
+    for k in ("trim", "close_exits"):
+        c[k] = {s: v for s, v in c[k].items() if s not in NEVER_SELL}
     return c
 
 
@@ -150,7 +155,17 @@ def _text(raw: bytes) -> str:
     return raw.decode(errors="replace")
 
 
+def sells_protected(method, body) -> bool:
+    """보호 종목 주문 중 매수라고 분명히 적히지 않은 것은 모두 매도로 본다."""
+    if method != "POST" or not body or body.get("symbol") not in NEVER_SELL:
+        return False
+    legs = [body] if "side" in body else [v for v in body.values() if isinstance(v, dict)]
+    return not legs or any(x.get("side", x.get("orderSide")) != "BUY" for x in legs)
+
+
 def call(method: str, path: str, params=None, body=None, form=None, auth=True, acct=None, retry=3):
+    if sells_protected(method, body):             # 위쪽 규칙이 틀리더라도 마지막에 막는다
+        return 403, {"raw": f"blocked here: {body['symbol']} is on the never-sell list"}
     url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
     h = {"User-Agent": "hq-toss/1.0", "Accept": "application/json"}
     data = None
@@ -364,13 +379,21 @@ def cmd_tp(quiet=False):
         save(c)
     ours = {sym for sym, os_ in sells.items() if any(str(o.get("clientOrderId") or "").startswith(TAG) for o in os_)}
     managed = set(c["symbols"]) | ours
+    keep_off = NEVER_SELL | combo_symbols()
+    protected = keep_off & ours                   # 예전에 봇이 걸어 둔 매도 조건주문
     bot_names = set(c["sq"]) | {p["sym"] for p in c["pending"].values()}
     if "aplan" in c:
         managed = bot_names
+    managed = managed | protected
     for sym in sorted(managed):
         h = hs.get(sym)
         mine = [o for o in sells.get(sym, []) if str(o.get("clientOrderId") or "").startswith(TAG)]
         other = [o for o in sells.get(sym, []) if o not in mine]
+        if sym in keep_off:
+            for o in mine:
+                act(live, "DELETE", f"/api/v1/conditional-orders/{o['conditionalOrderId']}", None, acct,
+                    f"cancel {sym} sell order (not for this bot to sell)", done)
+            continue
         if sym in bot_names:
             for o in mine:
                 act(live, "DELETE", f"/api/v1/conditional-orders/{o['conditionalOrderId']}", None, acct,
@@ -425,13 +448,33 @@ KST = dt.timezone(dt.timedelta(hours=9))
 OPEN_ST = ("PENDING", "PENDING_CANCEL", "PENDING_REPLACE", "PARTIAL_FILLED")
 
 
+def combo_symbols() -> set:
+    """조합 봇(combo.py)이 실전으로 든 종목. 이 봇은 건드리지 않는다."""
+    try:
+        with open(f"{D}/combo.json", encoding="utf-8") as f:
+            x = json.load(f)
+    except (OSError, ValueError):
+        return set()
+    if x.get("mode") != "live":
+        return set()
+    return {s for part in x["pos"].values() for s in part} | {p["sym"] for p in x["pending"].values()}
+
+
+def combo_live() -> bool:
+    try:
+        with open(f"{D}/combo.json", encoding="utf-8") as f:
+            return json.load(f).get("mode") == "live"
+    except (OSError, ValueError):
+        return False
+
+
 def all_kr(c, hs):
     """'국내 전부 관리'면 지금 가진 국내 종목을 모두 퀀트 종목으로 (holdings()는 국내만 돌려줌)."""
     if "aplan" in c:
         pending = {p["sym"] for p in c["pending"].values()}
         c["symbols"] = sorted((A_CODES & hs.keys()) | set(c["sq"]) | pending)
     elif c.get("all_kr"):
-        c["symbols"] = sorted(set(c["symbols"]) | set(hs))
+        c["symbols"] = sorted((set(c["symbols"]) | set(hs)) - combo_symbols())
 
 
 def now_kst() -> dt.datetime:
@@ -1152,7 +1195,7 @@ def rebalance(c, hs, prev, notes, listing=None, frozen=()):
     n = int(c["n"])
     tg = (c["targets"] if current else lst)[:n]
     bot = [s for s in c["sq"] if s in hs and num(hs[s]["quantity"]) > 0]
-    out = [s for s in bot if s not in tg]
+    out = [s for s in bot if s not in tg and s not in NEVER_SELL]
     c["exit"] = sorted(set(c["exit"]) | set(out))
     released = 0 if current else num(c.get("wait"))
     if not current:
@@ -1168,7 +1211,7 @@ def rebalance(c, hs, prev, notes, listing=None, frozen=()):
         c["trim"] = {}
     for s in bot:
         mark = num(hs[s]["lastPrice"])
-        if not current and s in tg and s not in frozen and mark > 0:
+        if not current and s in tg and s not in frozen and s not in NEVER_SELL and mark > 0:
             excess = math.floor(num(hs[s]["quantity"]) - slot / mark)
             if excess > 0:
                 c["trim"][s] = excess
@@ -1187,7 +1230,7 @@ def plan(c, hs, budget, cash, lst, names, red=(), price_day=None, frozen=()):
     open_buys = {o["symbol"] for o in (open_orders or []) if o.get("side") == "BUY"}
     open_sells = {o["symbol"] for o in (open_orders or []) if o.get("side") == "SELL"}
     since = c.get("reb_date") or "0000"
-    eligible = [s for s in tg if s not in pend and s not in c["trim"] and s not in frozen and s not in open_buys and s not in open_sells
+    eligible = [s for s in tg if s not in NEVER_SELL and s not in pend and s not in c["trim"] and s not in frozen and s not in open_buys and s not in open_sells
                 and s not in c["exit"] and s not in red and c["sold"].get(s, "") < since]
     cands = [s for s in eligible if s not in hs]
     paper_cash = c["mode"] == "paper" and "aplan" not in c
@@ -1272,7 +1315,7 @@ def queue_open_exits(c, hs, prev, red, monthly_ok, notes):
     # The prior completed session is also available to a server restarted in the morning.
     unavailable = set()
     for s in c["sq"]:
-        if s not in hs:
+        if s not in hs or s in NEVER_SELL:
             continue
         reason = c["close_exits"].get(s)
         if not reason and s in red:
@@ -1309,7 +1352,7 @@ def send_exits(c, hs, acct, live, notes, frozen=()):
     busy = {p["sym"] for p in c["psell"].values()}
     conds = [o for o in open_conds(c) if str(o.get("clientOrderId") or "").startswith(TAG)]
     for s in dict.fromkeys(c["exit"] + list(c["trim"])):
-        if s not in c["sq"] or s in frozen:
+        if s not in c["sq"] or s in frozen or s in NEVER_SELL:
             continue
         h = hs.get(s)
         q = int(num(h["quantity"])) if h else 0
@@ -1349,6 +1392,10 @@ def send_exits(c, hs, acct, live, notes, frozen=()):
 def cmd_buy(quiet=False, force=False, show=False, intraday=False):
     c = cfg()
     live = c["mode"] == "live"
+    if live and not show and combo_live():
+        if not quiet:
+            print("The combo bot is trading live. This older rotation stays off.")
+        return
     if show or not live:
         c = copy.deepcopy(c)
     if intraday and (not live or "aplan" not in c):

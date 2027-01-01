@@ -15,7 +15,8 @@ command -v python3 >/dev/null || { apt-get update -y && apt-get install -y pytho
 
 hq_tmp=$(mktemp /usr/local/bin/.hq.XXXXXX)
 toss_tmp=$(mktemp "$D/.toss.XXXXXX")
-trap 'rm -f "$hq_tmp" "$toss_tmp"' EXIT
+combo_tmp=$(mktemp "$D/.combo.XXXXXX")
+trap 'rm -f "$hq_tmp" "$toss_tmp" "$combo_tmp"' EXIT
 cat > "$hq_tmp" <<'__HQ__'
 #!/usr/bin/env bash
 # hq - hwandong-quant server helper
@@ -234,9 +235,10 @@ case ${1:-status} in
   darttest) cmd_darttest;;
   dartbulk) cmd_dartbulk;;
   toss) shift; exec flock "$D/toss.lock" python3 "$D/toss.py" "$@";;
+  combo) shift; exec flock "$D/combo.lock" python3 "$D/combo.py" "$@";;
   _dartbulk) _dartbulk;;
   update) curl -fsSL "https://raw.githubusercontent.com/$REPO/main/server/install.sh?t=$(date +%s)" -o /tmp/hq.sh && bash /tmp/hq.sh;;
-  *) echo "hq status | check | token | run daily|coin|collect|micro | log | darttest | dartbulk | toss ... | update";;
+  *) echo "hq status | check | token | run daily|coin|collect|micro | log | darttest | dartbulk | toss ... | combo ... | update";;
 esac
 __HQ__
 bash -n "$hq_tmp"
@@ -248,9 +250,18 @@ names = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
 if not {"cmd_aplan", "cmd_buy", "sync_contributions", "queue_open_exits", "main"}.issubset(names) or not isinstance(tree.body[-1], ast.If):
     sys.exit("Downloaded toss.py is incomplete or out of date. Retry the update.")
 __PY_CHECK__
-chmod 700 "$toss_tmp"
+curl -fsSL "https://raw.githubusercontent.com/himk9094-png/hwandong-quant/main/server/combo.py?t=$(date +%s)" -o "$combo_tmp"
+python3 - "$combo_tmp" <<'__PY_CHECK2__'
+import ast, pathlib, sys
+tree = ast.parse(pathlib.Path(sys.argv[1]).read_bytes())
+names = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+if not {"cmd_open", "cmd_close", "settle", "submit", "main"}.issubset(names) or not isinstance(tree.body[-1], ast.If):
+    sys.exit("Downloaded combo.py is incomplete. Retry the update.")
+__PY_CHECK2__
+chmod 700 "$toss_tmp" "$combo_tmp"
 chmod 755 "$hq_tmp"
 mv -f "$toss_tmp" "$D/toss.py"
+mv -f "$combo_tmp" "$D/combo.py"
 mv -f "$hq_tmp" /usr/local/bin/hq
 
 cat > /etc/systemd/system/hq@.service <<'__U__'
@@ -322,6 +333,44 @@ AccuracySec=5s
 [Install]
 WantedBy=timers.target
 __U__
+cat > /etc/systemd/system/hq-comboopen.service <<'__U__'
+[Unit]
+Description=hwandong-quant: combo bot open auction
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/hq combo open --quiet
+TimeoutStartSec=10800
+__U__
+cat > /etc/systemd/system/hq-comboopen.timer <<'__U__'
+[Unit]
+Description=hwandong-quant combo bot open auction (Mon-Fri 08:36:00 KST)
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08:36:00 Asia/Seoul
+AccuracySec=1s
+[Install]
+WantedBy=timers.target
+__U__
+cat > /etc/systemd/system/hq-comboclose.service <<'__U__'
+[Unit]
+Description=hwandong-quant: combo bot close auction
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/hq combo close --quiet
+TimeoutStartSec=10800
+__U__
+cat > /etc/systemd/system/hq-comboclose.timer <<'__U__'
+[Unit]
+Description=hwandong-quant combo bot close auction (Mon-Fri 15:20:40 KST)
+[Timer]
+OnCalendar=Mon..Fri *-*-* 15:20:40 Asia/Seoul
+AccuracySec=1s
+[Install]
+WantedBy=timers.target
+__U__
 cat > /etc/systemd/system/hq-micro.timer <<'__U__'
 [Unit]
 Description=hwandong-quant morning microcap list (Mon-Fri 08:10 and 08:24 KST, after KRX posts yesterday's prices)
@@ -353,7 +402,7 @@ Persistent=true
 WantedBy=timers.target
 __U__
 systemctl daemon-reload
-systemctl enable --now hq-daily.timer hq-coin.timer hq-dartbulk.timer hq-toss.timer hq-tossbuy.timer hq-micro.timer >/dev/null
+systemctl enable --now hq-daily.timer hq-coin.timer hq-dartbulk.timer hq-toss.timer hq-tossbuy.timer hq-micro.timer hq-comboopen.timer hq-comboclose.timer >/dev/null
 
 if [ ! -s "$D/token" ]; then hq token || true; else echo "Keeping saved token (change: hq token)"; fi
 echo
@@ -370,4 +419,5 @@ Done. Commands:
   hq toss plan   what the 08:35 rotation would buy/sell  hq toss buy     run during the opening auction
   hq toss fills  fill price vs open (slippage)          hq toss rebalance     recheck current monthly holdings
   hq run micro   rebuild the morning microcap list now
+  hq combo status / paper 10000000 / live AMOUNT / off / on / exit / fix   combo bot (trend 50, semiconductor 30, quality 20)
 __MSG__
