@@ -8,10 +8,12 @@ Claude Code와 Antigravity(제미나이)가 함께 읽는 안내문이다. Antig
 
 1. **진짜 돈이 걸린 봇의 규칙은 주인이 채팅에서 분명히 "해"라고 한 것만 바꾼다.** 새 전략은 항상 백테스트 → 모의투자 → 주인 승인 → 실전 순서로 간다.
 2. 아래 파일은 봇이 읽거나 서버에 설치되는 것이라 고치면 **실제 주문이 바뀐다.** 고치기 전에 주인에게 묻고, `server` 검사를 통과시킨다.
-   - `server/toss.py`, `server/install.sh`, `server/micro_now.json`, `utbot/install.sh`
+   - `server/toss.py`, `server/combo.py`, `server/install.sh`, `server/micro_now.json`, `server/combo_now.json`(만드는 곳 `backtest/combo_now.py`), `utbot/install.sh`
    - `docs/smallcap.json`의 종목 목록, 그리고 그 목록을 만드는 `backtest/smallcap.py`, `smallcap_app.py`, `listing_risk.py`, `micro_now.py`
    - `config.json`, `.github/workflows/micro.yml`
 3. **주인이 직접 고른 종목은 교체하지 않는다.** +20% 매도 규칙만 적용한다. 해외 주식과 ETF는 봇이 건드리지 않는다.
+   - **한국전력(015760)은 봇이 절대 팔지 않는다**(2027-01-01 주인 지시). +20% 규칙도 적용하지 않는다. `server/toss.py`의 `NEVER_SELL`이며, 주인이 빼라고 할 때만 뺀다.
+   - 자동매매는 국내 주식에서만 한다(2027-01-01 주인 결정).
 4. 토스·바이낸스·GitHub 키를 묻거나, 읽거나, 파일·채팅·커밋에 적지 않는다. 키는 주인이 서버 터미널에만 넣는다. 거래소 키는 출금 권한을 끈다. 키, 토큰, 계좌가 나올 수 있는 단계에서는 먼저 "민감한 정보가 포함될 수 있습니다"라고 알린다.
 5. **이 저장소는 공개다.** 잔고, 매수 수량, 평단, 개인 정보, 유료 자료, 분봉 묶음을 올리지 않는다.
 6. 실제 주문을 내는 명령(`hq toss live`, `hq toss today` 등)과 서버 접속은 AI가 하지 않는다. 주인에게 명령을 알려 주기만 한다.
@@ -50,6 +52,7 @@ Claude Code와 Antigravity(제미나이)가 함께 읽는 안내문이다. Antig
 | `pipeline/` | 매일 아침 시세·재무 → 점수·신호 → 앱과 알림 |
 | `docs/` | 앱 화면. **main에 올리면 바로 배포된다** |
 | `server/`, `utbot/` | 서울 서버의 토스 봇, 바이낸스 봇. 주인이 `hq update`를 해야 서버에 반영된다 |
+| `server/combo.py` | 조합 봇(`hq combo`): KODEX200 추세 50 + 반도체 낮밤 30 + 강화 퀄리티 20. 시가·종가 단일가로만 주문하고, 자기가 산 주식만 판다. 처음엔 꺼져 있고 모의·실전은 주인이 켠다 |
 | `research/` | 전략 연구 코드 200여 개 |
 | `store/` | 시세·재무·공시 자료. `data` 브랜치를 꺼내 놓는 자리이고 main에는 올리지 않는다 |
 
